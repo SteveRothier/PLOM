@@ -42,7 +42,7 @@ export function clearDraft(storage: DraftStorage, id: string) {
   storage.removeItem(key(id));
 }
 
-export function draftIsNewer(draft: Draft, serverUpdatedAt: string) {
+export function draftIsNewer(draft: { savedAt: string }, serverUpdatedAt: string) {
   const draftTime = Date.parse(draft.savedAt);
   const serverTime = Date.parse(serverUpdatedAt);
   if (Number.isNaN(draftTime)) return false;

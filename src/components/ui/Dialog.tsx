@@ -7,8 +7,10 @@ type Props = {
   title: string;
   description: string;
   confirmLabel: string;
+  alternateLabel?: string;
   cancelLabel: string;
   onConfirm: () => void;
+  onAlternate?: () => void;
   onClose: () => void;
 };
 
@@ -17,8 +19,10 @@ export function Dialog({
   title,
   description,
   confirmLabel,
+  alternateLabel,
   cancelLabel,
   onConfirm,
+  onAlternate,
   onClose,
 }: Props) {
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -51,6 +55,11 @@ export function Dialog({
           <Button ref={cancelRef} variant="quiet" onClick={onClose}>
             {cancelLabel}
           </Button>
+          {alternateLabel && onAlternate ? (
+            <Button variant="quiet" onClick={onAlternate}>
+              {alternateLabel}
+            </Button>
+          ) : null}
           <Button variant="danger" onClick={onConfirm}>
             {confirmLabel}
           </Button>

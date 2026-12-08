@@ -71,6 +71,13 @@ describe("accueil", () => {
     expect(groups.personal).toEqual([]);
   });
 
+  it("cherche aussi dans le texte des compartiments", () => {
+    const groups = partitionDocuments(docs, "user-a", "serre", { recent: "notes de serre" });
+    expect(groups.personal.map((item) => item.id)).toEqual(["recent"]);
+    expect(matchesSearch(document(), "serre")).toBe(false);
+    expect(matchesSearch(document(), "serre", "la serre")).toBe(true);
+  });
+
   it("préfixe le titre d’une copie", () => {
     expect(duplicateTitle("  Concept  ")).toBe("Copie de Concept");
     expect(duplicateTitle("   ")).toBe("Copie de Sans titre");

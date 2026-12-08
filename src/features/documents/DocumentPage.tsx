@@ -7,8 +7,16 @@ import { DocumentShell } from "../../components/layout/DocumentShell";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
+import { CompartmentList } from "../compartments/CompartmentList";
+import { useOpenCompartment } from "../compartments/useOpenCompartment";
+import { Outline } from "../compartments/Outline";
+import { useCompartments } from "../compartments/useCompartments";
 import { canDeleteDocument, canDuplicateDocument, canEditMetadata } from "../../lib/documents";
+import { combineStatus } from "../../lib/saveStatus";
+import { snapshotSubtree, templateNodesFromCompartments } from "../../lib/templates";
 import { duplicateDocument, getDocument, softDeleteDocument } from "../../services/documents";
+import { createTemplate, listTemplates } from "../../services/templates";
+import type { TemplateRecord } from "../../types/templates";
 import type { DocumentRecord, SaveStatus } from "../../types/documents";
 import { useAutosave } from "./useAutosave";
 
@@ -23,6 +31,8 @@ export function DocumentPage() {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [templates, setTemplates] = useState<TemplateRecord[]>([]);
   const focusTitle = Boolean((location.state as { focusTitle?: boolean } | null)?.focusTitle);
 
   useEffect(() => {
@@ -47,8 +57,27 @@ export function DocumentPage() {
     };
   }, [documentId, t]);
 
+  useEffect(() => {
+    void listTemplates()
+      .then((found) => setTemplates(found.filter((template) => template.kind === "compartment")))
+      .catch(() => undefined);
+  }, []);
+
   const editable = record ? canEditMetadata(record.role) : false;
   const autosave = useAutosave(record, editable);
+  const compartments = useCompartments(documentId, editable);
+  const opened = useOpenCompartment(compartments.focusId, documentId, editable);
+  const seededFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!editable || !compartments.ready || compartments.items.length > 0) return;
+    if (seededFor.current === documentId) return;
+    seededFor.current = documentId;
+    void compartments.add("section", null, 0, {
+      name: t("compartments.defaultName"),
+      description: t("compartments.defaultDescription"),
+    });
+  }, [documentId, editable, compartments.ready, compartments.items.length, compartments.add, t]);
 
   useEffect(() => {
     if (!record) {
@@ -68,11 +97,47 @@ export function DocumentPage() {
     titleRef.current?.select();
   }, [focusTitle, record]);
 
+  async function saveDocumentTemplate() {
+    if (!record) return;
+    setError("");
+    try {
+      await createTemplate({
+        kind: "document",
+        title: autosave.title,
+        description: autosave.description,
+        body: templateNodesFromCompartments(compartments.items),
+      });
+      setNotice(t("templates.saved"));
+    } catch (caught) {
+      setNotice("");
+      setError(caught instanceof Error ? caught.message : t("templates.saveError"));
+    }
+  }
+
+  async function saveCompartmentTemplate(id: string) {
+    const source = compartments.items.find((item) => item.id === id);
+    setError("");
+    try {
+      await createTemplate({
+        kind: "compartment",
+        title: source?.title.trim() || t("templates.savedCompartment"),
+        description: "",
+        body: snapshotSubtree(compartments.items, id),
+      });
+      setTemplates((await listTemplates()).filter((template) => template.kind === "compartment"));
+      setNotice(t("templates.saved"));
+    } catch (caught) {
+      setNotice("");
+      setError(caught instanceof Error ? caught.message : t("templates.saveError"));
+    }
+  }
+
   async function onDuplicate() {
     if (!record) return;
     setError("");
     try {
       const copy = await duplicateDocument({
+        id: record.id,
         title: autosave.title,
         description: autosave.description,
       });
@@ -118,9 +183,21 @@ export function DocumentPage() {
         onTitleChange={autosave.setTitle}
         titleRef={titleRef}
         readOnly={!editable}
+        description={{
+          value: autosave.description,
+          onChange: autosave.setDescription,
+          label: t("documents.description"),
+          placeholder: t("documents.description"),
+        }}
         status={
           editable ? (
-            <SaveState status={autosave.status} onRetry={autosave.retry} />
+            <SaveState
+              status={combineStatus(autosave.status, compartments.status)}
+              onRetry={() => {
+                autosave.retry();
+                compartments.retry();
+              }}
+            />
           ) : (
             <span className="text-xs text-muted">{t("documents.readOnly")}</span>
           )
@@ -129,6 +206,9 @@ export function DocumentPage() {
           <Menu
             label={t("documents.actions")}
             items={[
+              ...(editable
+                ? [{ id: "template", label: t("templates.saveDocument"), onSelect: () => void saveDocumentTemplate() }]
+                : []),
               ...(canDuplicateDocument(record.role)
                 ? [{ id: "duplicate", label: t("documents.duplicate"), onSelect: () => void onDuplicate() }]
                 : []),
@@ -145,19 +225,47 @@ export function DocumentPage() {
             ]}
           />
         }
+        plan={
+          <Outline
+            items={compartments.items}
+            editable={editable}
+            onOpen={(id) => {
+              if (editable) opened.open(id);
+              else document.getElementById(`compartment-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            onPlace={(id, parentId, index) => void compartments.place(id, parentId, index)}
+            onToggle={(id, collapsed) => void compartments.setCollapsed(id, collapsed)}
+          />
+        }
       >
-        {error ? (
+        {error || compartments.error ? (
           <div className="mb-6">
-            <Banner>{error}</Banner>
+            <Banner>{error || compartments.error}</Banner>
           </div>
         ) : null}
-        <textarea
-          value={autosave.description}
-          readOnly={!editable}
-          aria-label={t("documents.description")}
-          placeholder={t("documents.description")}
-          onChange={(event) => autosave.setDescription(event.target.value)}
-          className="min-h-40 w-full resize-y bg-transparent text-base leading-relaxed text-ink outline-none placeholder:text-muted/70 read-only:cursor-default"
+        {notice ? <p className="mb-6 text-sm text-muted">{notice}</p> : null}
+        <CompartmentList
+          items={compartments.items}
+          editable={editable}
+          openId={opened.openId}
+          onOpen={opened.setOpenId}
+          onClose={opened.close}
+          focusId={compartments.focusId}
+          onFocusHandled={compartments.clearFocus}
+          templates={templates.map((template) => ({ id: template.id, title: template.title }))}
+          onPatch={compartments.patch}
+          onInsertTemplate={(templateId, parentId, index) => {
+            const template = templates.find((item) => item.id === templateId);
+            if (!template) return;
+            void compartments.insertTree(template.body, parentId, index);
+          }}
+          onSaveTemplate={(id) => void saveCompartmentTemplate(id)}
+          onAdd={(type, parentId, index, labels) => void compartments.add(type, parentId, index, labels)}
+          onPlace={(id, parentId, index) => void compartments.place(id, parentId, index)}
+          onRemove={(id, mode) => void compartments.remove(id, mode)}
+          onDuplicate={(id) => void compartments.duplicate(id)}
+          onTransform={(id) => void compartments.transform(id)}
+          onToggle={(id, collapsed) => void compartments.setCollapsed(id, collapsed)}
         />
       </DocumentShell>
       <Dialog

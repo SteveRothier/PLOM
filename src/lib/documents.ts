@@ -24,12 +24,14 @@ export function duplicateTitle(title: string) {
 export function matchesSearch(
   document: Pick<DocumentRecord, "title" | "description">,
   query: string,
+  extra = "",
 ) {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
   return (
     document.title.toLowerCase().includes(needle) ||
-    document.description.toLowerCase().includes(needle)
+    document.description.toLowerCase().includes(needle) ||
+    extra.toLowerCase().includes(needle)
   );
 }
 
@@ -41,9 +43,13 @@ export function partitionDocuments(
   documents: DocumentRecord[],
   userId: string,
   query: string,
+  extras: Record<string, string> = {},
 ) {
   const active = documents
-    .filter((document) => document.deleted_at === null && matchesSearch(document, query))
+    .filter(
+      (document) =>
+        document.deleted_at === null && matchesSearch(document, query, extras[document.id] ?? ""),
+    )
     .sort(byUpdatedDesc);
 
   return {

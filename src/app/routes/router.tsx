@@ -3,18 +3,18 @@ import { Navigate, Outlet, createBrowserRouter } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../providers/AuthProvider";
 import { SetupScreen, Splash } from "../../components/layout/Chrome";
-import { AuthPage } from "../../features/auth/AuthPage";
 import { DocumentPage } from "../../features/documents/DocumentPage";
 import { HomePage } from "../../features/documents/HomePage";
 import { TrashPage } from "../../features/documents/TrashPage";
+import { TemplatePage } from "../../features/templates/TemplatePage";
 
-function Gate({ children, guest = false }: { children: ReactNode; guest?: boolean }) {
+function Gate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { session, loading, configured } = useAuth();
+  const { session, loading, configured, failed } = useAuth();
   if (!configured) return <SetupScreen message={t("app.setup")} />;
-  if (loading) return <Splash label="PLOM" />;
-  if (guest) return session ? <Navigate to="/" replace /> : children;
-  return session ? children : <Navigate to="/connexion" replace />;
+  if (loading) return <Splash label={t("app.loading")} />;
+  if (!session || failed) return <SetupScreen message={t("app.enterError")} />;
+  return children;
 }
 
 function Protected() {
@@ -25,22 +25,15 @@ function Protected() {
   );
 }
 
-function Guest() {
-  return (
-    <Gate guest>
-      <AuthPage />
-    </Gate>
-  );
-}
-
 export const router = createBrowserRouter([
-  { path: "/connexion", element: <Guest /> },
+  { path: "/connexion", element: <Navigate to="/" replace /> },
   {
     element: <Protected />,
     children: [
       { path: "/", element: <HomePage /> },
       { path: "/corbeille", element: <TrashPage /> },
       { path: "/d/:documentId", element: <DocumentPage /> },
+      { path: "/m/:templateId", element: <TemplatePage /> },
     ],
   },
   { path: "*", element: <Navigate to="/" replace /> },

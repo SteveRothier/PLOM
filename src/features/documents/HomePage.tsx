@@ -9,7 +9,11 @@ import { Dialog } from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { formatUpdated } from "../../lib/dates";
 import { canDeleteDocument, canDuplicateDocument, partitionDocuments } from "../../lib/documents";
+import { matchesTemplate } from "../../lib/templates";
+import { listCompartmentSearchText } from "../../services/compartments";
 import { createDocument, duplicateDocument, listDocuments, softDeleteDocument } from "../../services/documents";
+import { createDocumentFromTemplate, deleteTemplate, listTemplates } from "../../services/templates";
+import type { TemplateRecord } from "../../types/templates";
 import { useAuth } from "../../app/providers/AuthProvider";
 import { useUiStore } from "../../stores/uiStore";
 import type { DocumentRecord } from "../../types/documents";
@@ -22,18 +26,34 @@ export function HomePage() {
   const viewMode = useUiStore((state) => state.viewMode);
   const setViewMode = useUiStore((state) => state.setViewMode);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
+  const [searchText, setSearchText] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const [pendingDelete, setPendingDelete] = useState<DocumentRecord | null>(null);
+  const [templates, setTemplates] = useState<TemplateRecord[]>([]);
+  const [pendingTemplate, setPendingTemplate] = useState<TemplateRecord | null>(null);
 
   async function load() {
     setLoading(true);
     setError("");
     try {
-      setDocuments(await listDocuments("active"));
+      const next = await listDocuments("active");
+      setDocuments(next);
+      try {
+        setTemplates(await listTemplates());
+      } catch (caught) {
+        setTemplates([]);
+        setError(caught instanceof Error ? caught.message : t("home.loadError"));
+      }
+      try {
+        setSearchText(await listCompartmentSearchText(next.map((document) => document.id)));
+      } catch (caught) {
+        setSearchText({});
+        setError(caught instanceof Error ? caught.message : t("home.loadError"));
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("home.loadError"));
     } finally {
@@ -45,8 +65,13 @@ export function HomePage() {
     void load();
   }, []);
 
-  const groups = partitionDocuments(documents, userId, query);
-  const nothingMatches = query.trim().length > 0 && groups.personal.length === 0 && groups.shared.length === 0;
+  const groups = partitionDocuments(documents, userId, query, searchText);
+  const templateHits = templates.filter((template) => matchesTemplate(template, query));
+  const nothingMatches =
+    query.trim().length > 0 &&
+    groups.personal.length === 0 &&
+    groups.shared.length === 0 &&
+    templateHits.length === 0;
 
   async function onCreate() {
     if (creatingRef.current) return;
@@ -60,6 +85,34 @@ export function HomePage() {
       creatingRef.current = false;
       setError(caught instanceof Error ? caught.message : t("home.loadError"));
       setCreating(false);
+    }
+  }
+
+  async function onUseTemplate(template: TemplateRecord) {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    setError("");
+    try {
+      const created = await createDocumentFromTemplate(template);
+      void navigate(`/d/${created.id}`);
+    } catch (caught) {
+      creatingRef.current = false;
+      setError(caught instanceof Error ? caught.message : t("home.loadError"));
+      setCreating(false);
+    }
+  }
+
+  async function onDeleteTemplate() {
+    if (!pendingTemplate) return;
+    const target = pendingTemplate;
+    setPendingTemplate(null);
+    setError("");
+    try {
+      await deleteTemplate(target.id);
+      setTemplates((current) => current.filter((template) => template.id !== target.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("templates.saveError"));
     }
   }
 
@@ -187,6 +240,24 @@ export function HomePage() {
         </div>
       ) : null}
 
+      {!loading && templateHits.length > 0 ? (
+        <TemplateSection
+          templates={templateHits}
+          onUse={(template) => void onUseTemplate(template)}
+          onDelete={setPendingTemplate}
+        />
+      ) : null}
+
+      <Dialog
+        open={pendingTemplate !== null}
+        title={t("templates.deleteTitle")}
+        description={t("templates.deleteBody")}
+        confirmLabel={t("documents.delete")}
+        cancelLabel={t("documents.cancel")}
+        onClose={() => setPendingTemplate(null)}
+        onConfirm={() => void onDeleteTemplate()}
+      />
+
       <Dialog
         open={pendingDelete !== null}
         title={t("documents.confirmTitle")}
@@ -197,6 +268,82 @@ export function HomePage() {
         onConfirm={() => void onDelete()}
       />
     </HomeShell>
+  );
+}
+
+function TemplateSection({
+  templates,
+  onUse,
+  onDelete,
+}: {
+  templates: TemplateRecord[];
+  onUse: (template: TemplateRecord) => void;
+  onDelete: (template: TemplateRecord) => void;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const documents = templates.filter((template) => template.kind === "document");
+  const compartments = templates.filter((template) => template.kind === "compartment");
+
+  return (
+    <section className="mt-12">
+      <h2 className="text-xs font-medium tracking-[0.16em] text-muted uppercase">{t("templates.title")}</h2>
+      <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted">{t("templates.hint")}</p>
+      <TemplateGroup title={t("templates.documents")} templates={documents} onUse={onUse} onDelete={onDelete} onOpen={(id) => void navigate(`/m/${id}`)} />
+      <TemplateGroup title={t("templates.compartments")} templates={compartments} onUse={onUse} onDelete={onDelete} onOpen={(id) => void navigate(`/m/${id}`)} />
+    </section>
+  );
+}
+
+function TemplateGroup({
+  title,
+  templates,
+  onUse,
+  onDelete,
+  onOpen,
+}: {
+  title: string;
+  templates: TemplateRecord[];
+  onUse: (template: TemplateRecord) => void;
+  onDelete: (template: TemplateRecord) => void;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (templates.length === 0) return null;
+  return (
+    <div className="mt-6">
+      <h3 className="text-sm text-muted">{title}</h3>
+      <ul className="mt-2 divide-y divide-line">
+        {templates.map((template) => (
+          <li key={template.id} className="flex items-start gap-3 py-3">
+            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onUse(template)}>
+              <span className="block truncate font-reading text-xl text-ink">{template.title}</span>
+              {template.description ? (
+                <span className="mt-1 block truncate text-sm text-muted">{template.description}</span>
+              ) : null}
+            </button>
+            {template.builtIn ? (
+              <button type="button" className="text-sm text-muted hover:text-ink" onClick={() => onOpen(template.id)}>
+                {t("templates.view")}
+              </button>
+            ) : (
+              <Menu
+                label={t("templates.actions")}
+                items={[
+                  { id: "edit", label: t("templates.edit"), onSelect: () => onOpen(template.id) },
+                  {
+                    id: "delete",
+                    label: t("documents.delete"),
+                    tone: "danger",
+                    onSelect: () => onDelete(template),
+                  },
+                ]}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

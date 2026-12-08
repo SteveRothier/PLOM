@@ -1,4 +1,5 @@
 import { duplicateTitle } from "../lib/documents";
+import { copyCompartmentTree } from "./compartments";
 import type { DocumentRecord, MemberRole, Visibility } from "../types/documents";
 import { getSupabase } from "./supabase";
 
@@ -104,7 +105,7 @@ export async function updateDocument(id: string, fields: { title: string; descri
   return assertRow(data, userId);
 }
 
-export async function duplicateDocument(source: Pick<DocumentRecord, "title" | "description">) {
+export async function duplicateDocument(source: Pick<DocumentRecord, "id" | "title" | "description">) {
   const userId = await currentUserId();
   const { data, error } = await getSupabase()
     .from("documents")
@@ -117,7 +118,14 @@ export async function duplicateDocument(source: Pick<DocumentRecord, "title" | "
     .select(columns)
     .single();
   if (error) throw new Error("Impossible de dupliquer le document.");
-  return assertRow(data, userId);
+  const copy = assertRow(data, userId);
+  try {
+    await copyCompartmentTree(source.id, copy.id);
+  } catch (caught) {
+    await softDeleteDocument(copy.id).catch(() => undefined);
+    throw caught instanceof Error ? caught : new Error("Impossible de dupliquer le document.");
+  }
+  return copy;
 }
 
 export async function softDeleteDocument(id: string) {
