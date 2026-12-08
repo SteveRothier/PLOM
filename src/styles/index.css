@@ -1,0 +1,46 @@
+@import "tailwindcss";
+@import "@fontsource-variable/instrument-sans/wght.css";
+@import "@fontsource-variable/source-serif-4/wght.css";
+
+@theme {
+  --font-ui: "Instrument Sans Variable", "Segoe UI", sans-serif;
+  --font-reading: "Source Serif 4 Variable", "Iowan Old Style", Palatino, Georgia, serif;
+  --color-paper: #f3efe6;
+  --color-paper-raised: #fbf9f4;
+  --color-ink: #1c1915;
+  --color-muted: #6d665e;
+  --color-line: #e3ddd3;
+  --color-accent: #234237;
+  --color-accent-soft: #e4efe8;
+  --color-danger: #8d3b32;
+  --color-danger-soft: #f8ebe8;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100svh;
+    font-family: var(--font-ui);
+    text-rendering: optimizeLegibility;
+  }
+
+  #root {
+    min-height: 100svh;
+  }
+
+  button,
+  input,
+  textarea {
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
