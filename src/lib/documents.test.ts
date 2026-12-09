@@ -3,6 +3,7 @@ import {
   canDeleteDocument,
   canDuplicateDocument,
   canEditMetadata,
+  canInvite,
   canRestoreDocument,
   duplicateTitle,
   matchesSearch,
@@ -26,10 +27,12 @@ function document(overrides: Partial<DocumentRecord> = {}): DocumentRecord {
 }
 
 describe("droits d’affichage", () => {
-  it("réserve l’édition, la suppression et la restauration au propriétaire", () => {
+  it("laisse écrire au propriétaire et à l’éditeur, et réserver le reste au propriétaire", () => {
     expect(canEditMetadata("owner")).toBe(true);
-    expect(canEditMetadata("editor")).toBe(false);
+    expect(canEditMetadata("editor")).toBe(true);
     expect(canEditMetadata("reader")).toBe(false);
+    expect(canInvite("owner")).toBe(true);
+    expect(canInvite("editor")).toBe(false);
     expect(canDeleteDocument("owner")).toBe(true);
     expect(canDeleteDocument("editor")).toBe(false);
     expect(canRestoreDocument("reader")).toBe(false);

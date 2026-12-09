@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { JSONContent } from "@tiptap/core";
+import { allowedAlignment, allowedHighlight, allowedTextColor } from "./palette";
+import { safeHttpUrl } from "../lib/httpUrl";
 import { plainText } from "../lib/tiptapText";
 
 type Props = {
@@ -7,8 +9,13 @@ type Props = {
 };
 
 export function ReadingContent({ content }: Props) {
-  if (!plainText(content).trim()) return null;
-  return <div className="tiptap">{renderBlocks(content.content ?? [])}</div>;
+  const nodes = content.content ?? [];
+  if (!plainText(content).trim() && !containsMedia(nodes)) return null;
+  return <div className="tiptap">{renderBlocks(nodes)}</div>;
+}
+
+function containsMedia(nodes: JSONContent[]): boolean {
+  return nodes.some((node) => node.type === "image" || node.type === "horizontalRule" || node.type === "table" || containsMedia(node.content ?? []));
 }
 
 function renderBlocks(nodes: JSONContent[]): ReactNode {
@@ -19,18 +26,35 @@ function Block({ node }: { node: JSONContent }) {
   const children = node.content ?? [];
   switch (node.type) {
     case "paragraph":
-      return <p>{renderInline(children)}</p>;
+      return <p style={alignStyle(node)}>{renderInline(children)}</p>;
     case "heading": {
       const level = node.attrs?.level === 3 ? "h3" : "h2";
       const Tag = level;
-      return <Tag>{renderInline(children)}</Tag>;
+      return <Tag style={alignStyle(node)}>{renderInline(children)}</Tag>;
     }
     case "bulletList":
       return <ul>{renderBlocks(children)}</ul>;
     case "orderedList":
       return <ol>{renderBlocks(children)}</ol>;
+    case "taskList":
+      return <ul data-type="taskList">{renderBlocks(children)}</ul>;
     case "listItem":
       return <li>{renderBlocks(children)}</li>;
+    case "taskItem":
+      return (
+        <li data-type="taskItem" data-checked={node.attrs?.checked === true ? "true" : "false"}>
+          <label>
+            <input type="checkbox" checked={node.attrs?.checked === true} disabled readOnly />
+          </label>
+          <div>{renderBlocks(children)}</div>
+        </li>
+      );
+    case "image": {
+      const src = safeHttpUrl(typeof node.attrs?.src === "string" ? node.attrs.src : undefined);
+      if (!src) return null;
+      const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
+      return <img src={src} alt={alt} />;
+    }
     case "blockquote":
       return <blockquote>{renderBlocks(children)}</blockquote>;
     case "codeBlock":
@@ -73,6 +97,16 @@ function applyMarks(text: string, marks: NonNullable<JSONContent["marks"]>): Rea
     if (mark.type === "underline") return <u>{child}</u>;
     if (mark.type === "strike") return <s>{child}</s>;
     if (mark.type === "code") return <code>{child}</code>;
+    if (mark.type === "textStyle") {
+      const color = allowedTextColor(mark.attrs?.color);
+      if (!color) return child;
+      return <span style={{ color }}>{child}</span>;
+    }
+    if (mark.type === "highlight") {
+      const color = allowedHighlight(mark.attrs?.color);
+      if (!color) return child;
+      return <mark style={{ backgroundColor: color }}>{child}</mark>;
+    }
     if (mark.type === "link") {
       const href = safeHref(typeof mark.attrs?.href === "string" ? mark.attrs.href : undefined);
       if (!href) return child;
@@ -84,6 +118,11 @@ function applyMarks(text: string, marks: NonNullable<JSONContent["marks"]>): Rea
     }
     return child;
   }, text);
+}
+
+function alignStyle(node: JSONContent): CSSProperties | undefined {
+  const align = allowedAlignment(node.attrs?.textAlign);
+  return align ? { textAlign: align } : undefined;
 }
 
 function safeHref(href: string | undefined): string | null {

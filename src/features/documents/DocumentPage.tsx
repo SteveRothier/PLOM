@@ -3,22 +3,47 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { Banner, Splash } from "../../components/layout/Chrome";
+import { DocumentBar } from "../../components/layout/DocumentBar";
+import { DocumentMenus } from "../../components/layout/DocumentMenus";
 import { DocumentShell } from "../../components/layout/DocumentShell";
+import { FindBar } from "../../components/layout/FindBar";
+import { FormatBar } from "../../components/layout/FormatBar";
+import { SidePanel } from "../../components/layout/SidePanel";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
-import { CompartmentList } from "../compartments/CompartmentList";
-import { useOpenCompartment } from "../compartments/useOpenCompartment";
+import type { JSONContent } from "@tiptap/core";
+import { useEditorState } from "@tiptap/react";
+import { DocumentCollab } from "../collab/DocumentCollab";
+import { Presence } from "../collab/Presence";
+import { PageCanvas } from "./PageCanvas";
 import { Outline } from "../compartments/Outline";
-import { useCompartments } from "../compartments/useCompartments";
-import { canDeleteDocument, canDuplicateDocument, canEditMetadata } from "../../lib/documents";
+import { useEditorSession } from "../../editor/session";
+import { canDeleteDocument, canDuplicateDocument, canEditMetadata, canInvite } from "../../lib/documents";
+import { pageMarkdown } from "../../lib/markdown";
 import { combineStatus } from "../../lib/saveStatus";
-import { snapshotSubtree, templateNodesFromCompartments } from "../../lib/templates";
-import { duplicateDocument, getDocument, softDeleteDocument } from "../../services/documents";
+import {
+  emptyBlock,
+  emptyPage,
+  hasNestedBlocks,
+  moveOutlineNode,
+  outlineFromPage,
+  pageCounts,
+  pageFromCompartments,
+  reassignIds,
+  removePageNode,
+} from "../../lib/page";
+import { templateNodesFromPage } from "../../lib/templates";
+import type { SelectedBlock } from "../../components/layout/SidePanel";
+import { inviteDocumentMember } from "../../services/collab";
+import { createDocument, duplicateDocument, getDocument, softDeleteDocument } from "../../services/documents";
 import { createTemplate, listTemplates } from "../../services/templates";
+import { useUiStore } from "../../stores/uiStore";
 import type { TemplateRecord } from "../../types/templates";
+import type { CompartmentType, FicheField } from "../../types/compartments";
 import type { DocumentRecord, SaveStatus } from "../../types/documents";
 import { useAutosave } from "./useAutosave";
+import { useFind } from "./useFind";
 
 export function DocumentPage() {
   const { t } = useTranslation();
@@ -31,9 +56,21 @@ export function DocumentPage() {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"editor" | "reader">("editor");
+  const [inviteError, setInviteError] = useState("");
+  const [inviteWorking, setInviteWorking] = useState(false);
   const [notice, setNotice] = useState("");
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wordsOpen, setWordsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [page, setPage] = useState<JSONContent>(emptyPage());
+  const [pageStatus, setPageStatus] = useState<SaveStatus>("saved");
+  const [outlineTarget, setOutlineTarget] = useState<string | null>(null);
   const focusTitle = Boolean((location.state as { focusTitle?: boolean } | null)?.focusTitle);
+  const reading = useUiStore((state) => state.reading);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,20 +101,28 @@ export function DocumentPage() {
   }, []);
 
   const editable = record ? canEditMetadata(record.role) : false;
+  const writing = editable && !reading;
   const autosave = useAutosave(record, editable);
-  const compartments = useCompartments(documentId, editable);
-  const opened = useOpenCompartment(compartments.focusId, documentId, editable);
-  const seededFor = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!editable || !compartments.ready || compartments.items.length > 0) return;
-    if (seededFor.current === documentId) return;
-    seededFor.current = documentId;
-    void compartments.add("section", null, 0, {
-      name: t("compartments.defaultName"),
-      description: t("compartments.defaultDescription"),
-    });
-  }, [documentId, editable, compartments.ready, compartments.items.length, compartments.add, t]);
+  const editor = useEditorSession((state) => state.editor);
+  const selected = useEditorState({
+    editor,
+    selector: (snapshot): SelectedBlock | null => {
+      const current = snapshot.editor;
+      if (!current) return null;
+      const { $from } = current.state.selection;
+      for (let depth = $from.depth; depth > 0; depth -= 1) {
+        const node = $from.node(depth);
+        if (node.type.name !== "section" && node.type.name !== "idea" && node.type.name !== "fiche") continue;
+        return {
+          id: typeof node.attrs.id === "string" ? node.attrs.id : "",
+          type: node.type.name,
+          title: typeof node.attrs.title === "string" ? node.attrs.title : "",
+          fields: Array.isArray(node.attrs.fields) ? (node.attrs.fields as FicheField[]) : [],
+        };
+      }
+      return null;
+    },
+  });
 
   useEffect(() => {
     if (!record) {
@@ -97,6 +142,69 @@ export function DocumentPage() {
     titleRef.current?.select();
   }, [focusTitle, record]);
 
+  useEffect(() => {
+    useUiStore.getState().setReading(false);
+    return () => useUiStore.getState().setReading(false);
+  }, [documentId]);
+
+  const find = useFind({ editable: writing });
+  const counts = pageCounts(page);
+  const outline = outlineFromPage(page);
+
+  async function onCreate() {
+    setError("");
+    try {
+      const created = await createDocument();
+      void navigate(`/d/${created.id}`, { state: { focusTitle: true } });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("home.loadError"));
+    }
+  }
+
+  function insertAt(type: CompartmentType) {
+    useEditorSession.getState().editor?.chain().focus().insertContent(emptyBlock(type, t("compartments.defaultName"))).run();
+  }
+
+  function insertTemplateAt(templateId: string) {
+    const template = templates.find((item) => item.id === templateId);
+    const current = useEditorSession.getState().editor;
+    if (!template || !current) return;
+    current.chain().focus().insertContent(pageFromCompartments(template.body).content ?? []).run();
+  }
+
+  function replacePage(body: JSONContent) {
+    const current = useEditorSession.getState().editor;
+    if (!current) return;
+    current.commands.command(({ tr, state }) => {
+      const node = state.schema.nodeFromJSON(body);
+      tr.replaceWith(0, state.doc.content.size, node.content);
+      return true;
+    });
+  }
+
+  function downloadMarkdown() {
+    const markdown = pageMarkdown(autosave.title, page);
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const base = autosave.title.trim() || t("documents.untitled");
+    link.href = url;
+    link.download = `${base.replace(/[\\/:*?"<>|]+/g, " ").trim() || "document"}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function showPlan() {
+    const wide = window.matchMedia("(min-width: 768px)").matches;
+    if (wide) useUiStore.getState().setNavOpen(true);
+    else useUiStore.getState().setPlanDrawer(true);
+    requestAnimationFrame(() => {
+      const plan = document.getElementById("document-plan");
+      const button = plan?.querySelector("button");
+      if (button instanceof HTMLElement) button.focus();
+    });
+  }
+
   async function saveDocumentTemplate() {
     if (!record) return;
     setError("");
@@ -105,7 +213,7 @@ export function DocumentPage() {
         kind: "document",
         title: autosave.title,
         description: autosave.description,
-        body: templateNodesFromCompartments(compartments.items),
+        body: templateNodesFromPage(page),
       });
       setNotice(t("templates.saved"));
     } catch (caught) {
@@ -115,14 +223,14 @@ export function DocumentPage() {
   }
 
   async function saveCompartmentTemplate(id: string) {
-    const source = compartments.items.find((item) => item.id === id);
+    const source = findBlock(page, id);
     setError("");
     try {
       await createTemplate({
         kind: "compartment",
-        title: source?.title.trim() || t("templates.savedCompartment"),
+        title: titleOf(source) || t("templates.savedCompartment"),
         description: "",
-        body: snapshotSubtree(compartments.items, id),
+        body: templateNodesFromPage({ type: "doc", content: source ? [source] : [] }),
       });
       setTemplates((await listTemplates()).filter((template) => template.kind === "compartment"));
       setNotice(t("templates.saved"));
@@ -144,6 +252,25 @@ export function DocumentPage() {
       void navigate(`/d/${copy.id}`, { state: { focusTitle: true } });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("home.loadError"));
+    }
+  }
+
+  async function onInvite() {
+    if (!record || inviteWorking) return;
+    setInviteWorking(true);
+    setInviteError("");
+    try {
+      const name = await inviteDocumentMember(record.id, inviteEmail, inviteRole);
+      setInviting(false);
+      setInviteEmail("");
+      setNotice(t("collab.invited", { name }));
+    } catch (caught) {
+      const code = caught instanceof Error ? caught.message : "";
+      setInviteError(
+        t(code === "unknown_account" ? "collab.unknown" : code === "already_owner" ? "collab.alreadyOwner" : "collab.failed"),
+      );
+    } finally {
+      setInviteWorking(false);
     }
   }
 
@@ -177,97 +304,217 @@ export function DocumentPage() {
   }
 
   return (
-    <>
+    <DocumentCollab documentId={record.id} onTree={() => undefined}>
       <DocumentShell
-        title={autosave.title}
-        onTitleChange={autosave.setTitle}
-        titleRef={titleRef}
-        readOnly={!editable}
-        description={{
-          value: autosave.description,
-          onChange: autosave.setDescription,
-          label: t("documents.description"),
-          placeholder: t("documents.description"),
-        }}
-        status={
-          editable ? (
-            <SaveState
-              status={combineStatus(autosave.status, compartments.status)}
-              onRetry={() => {
-                autosave.retry();
-                compartments.retry();
-              }}
-            />
-          ) : (
-            <span className="text-xs text-muted">{t("documents.readOnly")}</span>
-          )
-        }
-        menu={
-          <Menu
-            label={t("documents.actions")}
-            items={[
-              ...(editable
-                ? [{ id: "template", label: t("templates.saveDocument"), onSelect: () => void saveDocumentTemplate() }]
-                : []),
-              ...(canDuplicateDocument(record.role)
-                ? [{ id: "duplicate", label: t("documents.duplicate"), onSelect: () => void onDuplicate() }]
-                : []),
-              ...(canDeleteDocument(record.role)
-                ? [
-                    {
-                      id: "delete",
-                      label: t("documents.delete"),
-                      tone: "danger" as const,
-                      onSelect: () => setConfirming(true),
-                    },
-                  ]
-                : []),
-            ]}
+        bar={
+          <DocumentBar
+            title={autosave.title}
+            onTitleChange={autosave.setTitle}
+            titleRef={titleRef}
+            readOnly={!editable}
+            canShare={canInvite(record.role)}
+            onShare={() => setInviting(true)}
+            presence={<Presence />}
+            status={
+              editable ? (
+                <SaveState
+                  status={combineStatus(autosave.status, pageStatus)}
+                  onRetry={() => {
+                    autosave.retry();
+                  }}
+                />
+              ) : (
+                <span className="text-xs text-muted">{t("documents.readOnly")}</span>
+              )
+            }
+            menu={
+              <Menu
+                label={t("documents.actions")}
+                items={[
+                  ...(canInvite(record.role)
+                    ? [{ id: "invite", label: t("collab.invite"), onSelect: () => setInviting(true) }]
+                    : []),
+                  ...(editable
+                    ? [{ id: "template", label: t("templates.saveDocument"), onSelect: () => void saveDocumentTemplate() }]
+                    : []),
+                  ...(canDuplicateDocument(record.role)
+                    ? [{ id: "duplicate", label: t("documents.duplicate"), onSelect: () => void onDuplicate() }]
+                    : []),
+                  ...(canDeleteDocument(record.role)
+                    ? [
+                        {
+                          id: "delete",
+                          label: t("documents.delete"),
+                          tone: "danger" as const,
+                          onSelect: () => setConfirming(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            }
           />
+        }
+        menus={
+          <DocumentMenus
+            editable={writing}
+            canDuplicate={canDuplicateDocument(record.role)}
+            templates={templates.map((template) => ({ id: template.id, title: template.title }))}
+            onCreate={() => void onCreate()}
+            onOpen={() => void navigate("/")}
+            onDuplicate={() => void onDuplicate()}
+            onRename={() => {
+              titleRef.current?.focus();
+              titleRef.current?.select();
+            }}
+            onDownload={downloadMarkdown}
+            onPrint={() => window.print()}
+            onSettings={() => setSettingsOpen(true)}
+            onFind={() => find.openFind("find")}
+            onReplace={() => find.openFind("replace")}
+            onInsert={insertAt}
+            onTemplate={insertTemplateAt}
+            onWordCount={() => setWordsOpen(true)}
+            onShortcuts={() => setShortcutsOpen(true)}
+            onNavigate={showPlan}
+            onNotice={setNotice}
+          />
+        }
+        toolbar={
+          <FormatBar
+            editable={writing}
+            templates={templates.map((template) => ({ id: template.id, title: template.title }))}
+            onFind={() => find.openFind("find")}
+            onPrint={() => window.print()}
+            onInsert={insertAt}
+            onTemplate={insertTemplateAt}
+          />
+        }
+        find={
+          find.open ? (
+            <FindBar
+              query={find.query}
+              replacement={find.replacement}
+              countLabel={find.countLabel}
+              canReplace={find.canReplace}
+              queryRef={find.queryRef}
+              replaceRef={find.replaceRef}
+              onQuery={find.setQuery}
+              onReplacement={find.setReplacement}
+              onPrevious={find.previous}
+              onNext={find.next}
+              onReplace={find.replace}
+              onReplaceAll={find.replaceAll}
+              onClose={find.closeFind}
+            />
+          ) : null
         }
         plan={
           <Outline
-            items={compartments.items}
-            editable={editable}
+            items={outline}
+            editable={writing}
+            selectedId={selected?.id ?? null}
             onOpen={(id) => {
-              if (editable) opened.open(id);
-              else document.getElementById(`compartment-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              useUiStore.getState().setPlanDrawer(false);
+              document.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
-            onPlace={(id, parentId, index) => void compartments.place(id, parentId, index)}
-            onToggle={(id, collapsed) => void compartments.setCollapsed(id, collapsed)}
+            onPlace={(id, parentId, index) => {
+              const current = useEditorSession.getState().editor;
+              if (!current) return;
+              replacePage(moveOutlineNode(current.getJSON(), id, parentId, index));
+            }}
+            onToggle={(id, collapsed) => {
+              const current = useEditorSession.getState().editor;
+              current?.commands.command(({ tr, state }) => {
+                let found = false;
+                state.doc.descendants((node, pos) => {
+                  if (found || node.attrs.id !== id) return;
+                  tr.setNodeMarkup(pos, undefined, { ...node.attrs, collapsed });
+                  found = true;
+                  return false;
+                });
+                return found;
+              });
+            }}
+            onRename={(id) => {
+              const input = document.querySelector(`[data-block-id="${CSS.escape(id)}"] input`);
+              if (input instanceof HTMLElement) input.focus();
+            }}
+            onDuplicate={(id) => {
+              const current = useEditorSession.getState().editor;
+              current?.commands.command(({ tr, state }) => {
+                let found = false;
+                state.doc.descendants((node, pos) => {
+                  if (found || node.attrs.id !== id) return;
+                  tr.insert(pos + node.nodeSize, state.schema.nodeFromJSON(reassignIds(node.toJSON())));
+                  found = true;
+                  return false;
+                });
+                return found;
+              });
+            }}
+            onRemove={(id) => setOutlineTarget(id)}
+            onAdd={insertAt}
           />
         }
+        side={<SidePanel block={selected ?? null} />}
       >
-        {error || compartments.error ? (
+        {error ? (
           <div className="mb-6">
-            <Banner>{error || compartments.error}</Banner>
+            <Banner>{error}</Banner>
           </div>
         ) : null}
         {notice ? <p className="mb-6 text-sm text-muted">{notice}</p> : null}
-        <CompartmentList
-          items={compartments.items}
+        <PageCanvas
+          documentId={record.id}
           editable={editable}
-          openId={opened.openId}
-          onOpen={opened.setOpenId}
-          onClose={opened.close}
-          focusId={compartments.focusId}
-          onFocusHandled={compartments.clearFocus}
-          templates={templates.map((template) => ({ id: template.id, title: template.title }))}
-          onPatch={compartments.patch}
-          onInsertTemplate={(templateId, parentId, index) => {
-            const template = templates.find((item) => item.id === templateId);
-            if (!template) return;
-            void compartments.insertTree(template.body, parentId, index);
-          }}
+          writing={writing}
+          templates={templates
+            .filter((template) => template.kind === "compartment")
+            .map((template) => ({ id: template.id, title: template.title, body: template.body }))}
+          onPage={setPage}
+          onStatus={setPageStatus}
+          onError={setError}
           onSaveTemplate={(id) => void saveCompartmentTemplate(id)}
-          onAdd={(type, parentId, index, labels) => void compartments.add(type, parentId, index, labels)}
-          onPlace={(id, parentId, index) => void compartments.place(id, parentId, index)}
-          onRemove={(id, mode) => void compartments.remove(id, mode)}
-          onDuplicate={(id) => void compartments.duplicate(id)}
-          onTransform={(id) => void compartments.transform(id)}
-          onToggle={(id, collapsed) => void compartments.setCollapsed(id, collapsed)}
         />
       </DocumentShell>
+      <Dialog
+        open={inviting}
+        title={t("collab.inviteTitle")}
+        description={t("collab.inviteBody")}
+        confirmLabel={t("collab.send")}
+        confirmVariant="primary"
+        confirmDisabled={inviteWorking || inviteEmail.trim().length === 0}
+        cancelLabel={t("documents.cancel")}
+        onClose={() => {
+          setInviting(false);
+          setInviteError("");
+        }}
+        onConfirm={() => void onInvite()}
+      >
+        <label className="block text-sm text-muted">
+          {t("collab.email")}
+          <input
+            value={inviteEmail}
+            type="email"
+            autoComplete="off"
+            onChange={(event) => setInviteEmail(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-line bg-transparent px-3 py-2 text-ink outline-none"
+          />
+        </label>
+        <label className="mt-3 block text-sm text-muted">
+          {t("collab.role")}
+          <select
+            value={inviteRole}
+            onChange={(event) => setInviteRole(event.target.value === "reader" ? "reader" : "editor")}
+            className="mt-1 w-full rounded-lg border border-line bg-transparent px-3 py-2 text-ink outline-none"
+          >
+            <option value="editor">{t("collab.editor")}</option>
+            <option value="reader">{t("collab.reader")}</option>
+          </select>
+        </label>
+        {inviteError ? <p className="mt-3 text-sm text-danger">{inviteError}</p> : null}
+      </Dialog>
       <Dialog
         open={confirming}
         title={t("documents.confirmTitle")}
@@ -277,8 +524,102 @@ export function DocumentPage() {
         onClose={() => setConfirming(false)}
         onConfirm={() => void onDelete()}
       />
-    </>
+      <Dialog
+        open={settingsOpen}
+        title={t("chrome.settings")}
+        description={t("chrome.settingsBody")}
+        confirmLabel={t("chrome.close")}
+        confirmVariant="primary"
+        cancelLabel={t("documents.cancel")}
+        onClose={() => setSettingsOpen(false)}
+        onConfirm={() => setSettingsOpen(false)}
+      >
+        <textarea
+          value={autosave.description}
+          readOnly={!editable}
+          rows={4}
+          aria-label={t("documents.description")}
+          placeholder={t("documents.description")}
+          onChange={(event) => autosave.setDescription(event.target.value)}
+          className="mt-3 w-full rounded-lg border border-line bg-transparent px-3 py-2 text-sm text-ink outline-none"
+        />
+      </Dialog>
+      <Dialog
+        open={wordsOpen}
+        title={t("chrome.wordCount")}
+        description={t("chrome.wordCountBody", counts)}
+        confirmLabel={t("chrome.close")}
+        confirmVariant="primary"
+        cancelLabel={t("documents.cancel")}
+        onClose={() => setWordsOpen(false)}
+        onConfirm={() => setWordsOpen(false)}
+      />
+      <Dialog
+        open={shortcutsOpen}
+        title={t("chrome.shortcuts")}
+        description={t("chrome.shortcutsBody")}
+        confirmLabel={t("chrome.close")}
+        confirmVariant="primary"
+        cancelLabel={t("documents.cancel")}
+        onClose={() => setShortcutsOpen(false)}
+        onConfirm={() => setShortcutsOpen(false)}
+      >
+        <ul className="mt-4 space-y-2 text-sm">
+          {[
+            ["Ctrl+Z", t("chrome.undo")],
+            ["Ctrl+Y", t("chrome.redo")],
+            ["Ctrl+B", t("compartments.bold")],
+            ["Ctrl+I", t("compartments.italic")],
+            ["Ctrl+U", t("compartments.underline")],
+            ["Ctrl+F", t("chrome.find")],
+            ["/", t("compartments.slashLabel")],
+          ].map(([keys, label]) => (
+            <li key={keys} className="flex items-center justify-between gap-4">
+              <span>{label}</span>
+              <span className="text-muted">{keys}</span>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
+      <Dialog
+        open={outlineTarget !== null}
+        title={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteParentTitle") : t("compartments.deleteTitle")}
+        description={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteParentBody") : t("compartments.deleteBody")}
+        confirmLabel={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteWithChildren") : t("compartments.delete")}
+        alternateLabel={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.promoteChildren") : undefined}
+        cancelLabel={t("documents.cancel")}
+        onClose={() => setOutlineTarget(null)}
+        onConfirm={() => {
+          if (!outlineTarget) return;
+          const current = useEditorSession.getState().editor;
+          if (current) replacePage(removePageNode(current.getJSON(), outlineTarget, "subtree"));
+          setOutlineTarget(null);
+        }}
+        onAlternate={
+          outlineTarget && hasNestedBlocks(page, outlineTarget)
+            ? () => {
+                const current = useEditorSession.getState().editor;
+                if (current && outlineTarget) replacePage(removePageNode(current.getJSON(), outlineTarget, "promote"));
+                setOutlineTarget(null);
+              }
+            : undefined
+        }
+      />
+    </DocumentCollab>
   );
+}
+
+function findBlock(body: JSONContent, id: string): JSONContent | null {
+  for (const node of body.content ?? []) {
+    if (node.attrs?.id === id) return node;
+    const nested = findBlock({ type: "doc", content: node.content }, id);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function titleOf(node: JSONContent | null) {
+  return node && typeof node.attrs?.title === "string" ? node.attrs.title.trim() : "";
 }
 
 function SaveState({ status, onRetry }: { status: SaveStatus; onRetry: () => void }) {

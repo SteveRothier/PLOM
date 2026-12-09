@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import type { JSONContent } from "@tiptap/core";
+import { Collaboration } from "@tiptap/extension-collaboration";
+import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
+import type { Awareness } from "y-protocols/awareness";
+import type { Doc as YDoc } from "yjs";
 import { useTranslation } from "react-i18next";
+import { promptImage, promptLink } from "./commands";
+import { emptyBlock } from "../lib/page";
 import { editorExtensions } from "./extensions";
+import { bodyMatchRanges } from "./find";
+import { useEditorSession } from "./session";
+import { useUiStore } from "../stores/uiStore";
 
 export type SlashCreate = "section" | "idea" | "fiche";
 
@@ -18,21 +27,41 @@ type Command = {
   id: string;
   label: string;
   stayOpen?: boolean;
+  disabled?: boolean;
   run: (editor: Editor, range: { from: number; to: number }) => void;
 };
 
 type SlashTemplate = { id: string; title: string };
 
+export type RichTextCollab = {
+  document: YDoc;
+  awareness: Awareness;
+  user: { name: string; color: string };
+};
+
 type Props = {
   initialContent: JSONContent;
   editable: boolean;
   placeholder: string;
+  label?: string;
+  compartmentId?: string;
   templates?: SlashTemplate[];
   onChange: (content: JSONContent) => void;
   onCreateCompartment: (type: SlashCreate) => void;
   onInsertTemplate?: (templateId: string) => void;
   focusEndToken?: number;
+  collaboration?: RichTextCollab | null;
 };
+
+function moveCommand(current: number, list: Command[], direction: 1 | -1) {
+  if (list.length === 0 || list.every((command) => command.disabled)) return current;
+  let index = current;
+  for (let step = 0; step < list.length; step += 1) {
+    index = (index + direction + list.length) % list.length;
+    if (!list[index]?.disabled) return index;
+  }
+  return current;
+}
 
 function slashRange(editor: Editor): { from: number; to: number; query: string } | null {
   const { selection } = editor.state;
@@ -49,13 +78,17 @@ export function RichText({
   initialContent,
   editable,
   placeholder,
+  label,
+  compartmentId,
   templates = [],
   onChange,
   onCreateCompartment,
   onInsertTemplate,
   focusEndToken = 0,
+  collaboration = null,
 }: Props) {
   const { t } = useTranslation();
+  const spellcheck = useUiStore((state) => state.spellcheck);
   const onChangeRef = useRef(onChange);
   const onCreateRef = useRef(onCreateCompartment);
   const onTemplateRef = useRef(onInsertTemplate);
@@ -79,24 +112,21 @@ export function RichText({
       id: "section",
       label: t("compartments.section"),
       run: (editor, range) => {
-        editor.chain().focus().deleteRange(range).run();
-        onCreateRef.current("section");
+        editor.chain().focus().deleteRange(range).insertContent(emptyBlock("section", t("compartments.defaultName"))).run();
       },
     },
     {
       id: "idea",
       label: t("compartments.idea"),
       run: (editor, range) => {
-        editor.chain().focus().deleteRange(range).run();
-        onCreateRef.current("idea");
+        editor.chain().focus().deleteRange(range).insertContent(emptyBlock("idea", t("compartments.defaultName"))).run();
       },
     },
     {
       id: "fiche",
       label: t("compartments.fiche"),
       run: (editor, range) => {
-        editor.chain().focus().deleteRange(range).run();
-        onCreateRef.current("fiche");
+        editor.chain().focus().deleteRange(range).insertContent(emptyBlock("fiche", t("compartments.defaultName"))).run();
       },
     },
     {
@@ -119,6 +149,70 @@ export function RichText({
       run: (editor, range) => {
         editor.chain().focus().deleteRange(range).setHorizontalRule().run();
       },
+    },
+    {
+      id: "heading",
+      label: t("compartments.heading"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run();
+      },
+    },
+    {
+      id: "paragraph",
+      label: t("chrome.paragraph"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).setParagraph().run();
+      },
+    },
+    {
+      id: "ordered",
+      label: t("compartments.orderedList"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).toggleOrderedList().run();
+      },
+    },
+    {
+      id: "quote",
+      label: t("compartments.quote"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).toggleBlockquote().run();
+      },
+    },
+    {
+      id: "code",
+      label: t("compartments.code"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
+      },
+    },
+    {
+      id: "link",
+      label: t("compartments.link"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).run();
+        promptLink(editor, t("compartments.linkPrompt"));
+      },
+    },
+    {
+      id: "image",
+      label: t("chrome.image"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).run();
+        promptImage(editor, t("chrome.imagePrompt"));
+      },
+    },
+    {
+      id: "tasks",
+      label: t("chrome.taskList"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).toggleTaskList().run();
+      },
+    },
+    {
+      id: "ai",
+      label: t("chrome.aiStructure"),
+      disabled: true,
+      run: () => undefined,
     },
     ...(templates.length > 0
       ? [
@@ -157,32 +251,41 @@ export function RichText({
   slashRef.current = slash;
 
   const editor = useEditor({
-    extensions: editorExtensions(placeholder),
-    content: initialContent,
+    extensions: collaboration
+      ? [
+          ...editorExtensions(placeholder, false),
+          Collaboration.configure({ document: collaboration.document }),
+          CollaborationCaret.configure({
+            provider: { awareness: collaboration.awareness },
+            user: collaboration.user,
+          }),
+        ]
+      : editorExtensions(placeholder),
+    content: collaboration ? undefined : initialContent,
     editable,
     immediatelyRender: true,
     editorProps: {
       attributes: {
         class: "tiptap",
-        "aria-label": placeholder,
+        "aria-label": label || placeholder,
       },
       handleKeyDown: (_view, event) => {
         const current = slashRef.current;
         const list = commandsRef.current;
         if (!current || list.length === 0) return false;
         if (event.key === "ArrowDown") {
-          indexRef.current = (indexRef.current + 1) % list.length;
+          indexRef.current = moveCommand(indexRef.current, list, 1);
           setActiveIndex(indexRef.current);
           return true;
         }
         if (event.key === "ArrowUp") {
-          indexRef.current = (indexRef.current - 1 + list.length) % list.length;
+          indexRef.current = moveCommand(indexRef.current, list, -1);
           setActiveIndex(indexRef.current);
           return true;
         }
         if (event.key === "Enter") {
           const command = list[indexRef.current] ?? list[0];
-          if (!command) return false;
+          if (!command || command.disabled) return false;
           event.preventDefault();
           command.run(editorRef.current as Editor, { from: current.from, to: current.to });
           return true;
@@ -211,6 +314,30 @@ export function RichText({
   useEffect(() => {
     editor?.setEditable(editable);
   }, [editor, editable]);
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.view.dom.setAttribute("spellcheck", spellcheck ? "true" : "false");
+  }, [editor, spellcheck]);
+
+  useEffect(() => {
+    if (!editor || !compartmentId) return;
+    useEditorSession.getState().register(compartmentId, editor);
+    const applyPending = () => {
+      const pending = useEditorSession.getState().pending;
+      if (!pending || pending.compartmentId !== compartmentId) return;
+      const range = bodyMatchRanges(editor.state.doc, pending.query)[pending.index];
+      if (!range) return;
+      useEditorSession.getState().takePending(compartmentId);
+      editor.chain().focus().setTextSelection(range).scrollIntoView().run();
+    };
+    applyPending();
+    editor.on("update", applyPending);
+    return () => {
+      editor.off("update", applyPending);
+      useEditorSession.getState().unregister(compartmentId);
+    };
+  }, [editor, compartmentId]);
 
   useEffect(() => {
     if (!focusEndToken || !editor || editor.isDestroyed) return;
@@ -284,6 +411,7 @@ export function RichText({
   });
 
   function pick(command: Command) {
+    if (command.disabled) return;
     const current = slashRef.current;
     if (!editor || !current) return;
     command.run(editor, { from: current.from, to: current.to });
@@ -292,19 +420,12 @@ export function RichText({
 
   function toggleLink() {
     if (!editor) return;
-    const previous = editor.getAttributes("link").href;
-    const url = window.prompt(t("compartments.linkPrompt"), typeof previous === "string" ? previous : "https://");
-    if (url === null) return;
-    if (url.trim() === "") {
-      editor.chain().focus().unsetLink().run();
-      return;
-    }
-    editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+    promptLink(editor, t("compartments.linkPrompt"));
   }
 
   return (
-    <div className="relative">
-      <EditorContent editor={editor} />
+    <div className="relative flex min-h-full flex-1 flex-col">
+      <EditorContent editor={editor} className="flex min-h-full flex-1 flex-col" />
       {bar && editor && marks ? (
         <div
           className="fixed z-30 flex max-w-[90vw] flex-wrap gap-1 rounded-xl border border-line bg-paper-raised p-1 shadow-lg"
@@ -337,7 +458,15 @@ export function RichText({
               type="button"
               role="option"
               aria-selected={index === activeIndex}
-              className={`block w-full truncate rounded-lg px-3 py-2 text-left text-sm ${index === activeIndex ? "bg-accent-soft text-accent" : "text-ink hover:bg-ink/5"}`}
+              aria-disabled={command.disabled || undefined}
+              disabled={command.disabled}
+              className={`block w-full truncate rounded-lg px-3 py-2 text-left text-sm disabled:cursor-not-allowed ${
+                command.disabled
+                  ? "text-muted"
+                  : index === activeIndex
+                    ? "bg-accent-soft text-accent"
+                    : "text-ink hover:bg-ink/5"
+              }`}
               onMouseDown={(event) => {
                 event.preventDefault();
                 pick(command);

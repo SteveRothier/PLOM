@@ -1,5 +1,8 @@
+import type { JSONContent } from "@tiptap/core";
 import { descendantIds } from "./compartments";
-import { emptyContent, type Compartment } from "../types/compartments";
+import { isPageBlock } from "./page";
+import { plainText } from "./tiptapText";
+import { emptyContent, type Compartment, type CompartmentType, type FicheField } from "../types/compartments";
 import type { TemplateNode } from "../types/templates";
 import type { DraftStorage } from "./drafts";
 
@@ -12,6 +15,46 @@ export type TemplateDraft = {
 
 function key(id: string) {
   return `plom:template:${id}`;
+}
+
+export function templateNodesFromPage(body: JSONContent): TemplateNode[] {
+  const nodes: TemplateNode[] = [];
+  function visit(list: JSONContent[], parentId: string | null) {
+    const blocks = list.filter((node) => isPageBlock(node));
+    const loose = list.filter((node) => !isPageBlock(node));
+    let position = 0;
+    if (!parentId && loose.some((node) => plainText(node).trim())) {
+      nodes.push({
+        id: crypto.randomUUID(),
+        parentId: null,
+        type: "section",
+        title: "",
+        position: position,
+        content: { type: "doc", content: loose.length > 0 ? loose : [{ type: "paragraph" }] },
+        fields: [],
+        collapsed: false,
+      });
+      position += 1;
+    }
+    for (const node of blocks) {
+      const id = typeof node.attrs?.id === "string" ? node.attrs.id : crypto.randomUUID();
+      const inner = (node.content ?? []).filter((child) => !isPageBlock(child));
+      nodes.push({
+        id,
+        parentId,
+        type: node.type as CompartmentType,
+        title: typeof node.attrs?.title === "string" ? node.attrs.title : "",
+        position,
+        content: { type: "doc", content: inner.length > 0 ? inner : [{ type: "paragraph" }] },
+        fields: Array.isArray(node.attrs?.fields) ? (node.attrs.fields as FicheField[]) : [],
+        collapsed: node.attrs?.collapsed === true,
+      });
+      position += 1;
+      visit((node.content ?? []).filter((child) => isPageBlock(child)), id);
+    }
+  }
+  visit(body.content ?? [], null);
+  return nodes;
 }
 
 export function templateNodesFromCompartments(items: Compartment[]): TemplateNode[] {

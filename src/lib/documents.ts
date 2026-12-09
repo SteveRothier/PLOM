@@ -1,6 +1,10 @@
 import type { DocumentRecord, MemberRole } from "../types/documents";
 
 export function canEditMetadata(role: MemberRole) {
+  return role === "owner" || role === "editor";
+}
+
+export function canInvite(role: MemberRole) {
   return role === "owner";
 }
 

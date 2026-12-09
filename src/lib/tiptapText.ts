@@ -8,6 +8,13 @@ export function plainText(node: JSONContent | null | undefined): string {
   return [own, nested].filter(Boolean).join(" ");
 }
 
+export function documentCounts(items: Parameters<typeof compartmentPlainText>[0][]) {
+  const text = items.map((item) => compartmentPlainText(item)).join("\n");
+  const characters = [...text].length;
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  return { words, characters };
+}
+
 export function compartmentPlainText(item: {
   title: string;
   content: JSONContent;

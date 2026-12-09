@@ -1,5 +1,5 @@
 import { childrenOf } from "../lib/compartments";
-import { compartmentPlainText } from "../lib/tiptapText";
+import { compartmentPlainText, plainText } from "../lib/tiptapText";
 import {
   emptyContent,
   type Compartment,
@@ -117,7 +117,18 @@ export async function listCompartmentSearchText(documentIds: string[]) {
     bucket.push(text);
     grouped.set(row.document_id, bucket);
   }
-  return Object.fromEntries([...grouped.entries()].map(([id, parts]) => [id, parts.join("\n")]));
+  const text = Object.fromEntries([...grouped.entries()].map(([id, parts]) => [id, parts.join("\n")]));
+  const { data: bodies, error: bodyError } = await getSupabase()
+    .from("documents")
+    .select("id, body")
+    .in("id", documentIds);
+  if (bodyError) return text;
+  for (const row of (bodies ?? []) as { id: string; body: JSONContent | null }[]) {
+    const page = plainText(row.body ?? undefined).trim();
+    if (!page) continue;
+    text[row.id] = text[row.id] ? `${text[row.id]}\n${page}` : page;
+  }
+  return text;
 }
 
 export async function insertCompartment(input: CompartmentInsert) {

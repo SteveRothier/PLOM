@@ -1,17 +1,76 @@
-import { TableKit } from "@tiptap/extension-table";
+import { Extension } from "@tiptap/core";
+import Color from "@tiptap/extension-color";
+import Heading from "@tiptap/extension-heading";
+import Highlight from "@tiptap/extension-highlight";
+import Image from "@tiptap/extension-image";
 import { Placeholder } from "@tiptap/extension-placeholder";
+import { TableKit } from "@tiptap/extension-table";
+import TaskItem from "@tiptap/extension-task-item";
+import TaskList from "@tiptap/extension-task-list";
+import TextAlign from "@tiptap/extension-text-align";
+import { TextStyle } from "@tiptap/extension-text-style";
+import { Plugin } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
+import { ficheBlock, ideaBlock, sectionBlock } from "./pageNodes";
 
-export function editorExtensions(placeholder: string) {
+const HeadingWithId = Heading.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      id: {
+        default: null,
+        parseHTML: (element) => element.getAttribute("data-block-id"),
+        renderHTML: (attributes) => (attributes.id ? { "data-block-id": attributes.id } : {}),
+      },
+    };
+  },
+}).configure({ levels: [2, 3] });
+
+const HeadingIds = Extension.create({
+  name: "headingIds",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        appendTransaction: (transactions, _old, state) => {
+          if (!transactions.some((transaction) => transaction.docChanged)) return null;
+          const tr = state.tr;
+          let changed = false;
+          state.doc.descendants((node, pos) => {
+            if (node.type.name === "heading" && !node.attrs.id) {
+              tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: crypto.randomUUID() });
+              changed = true;
+            }
+          });
+          return changed ? tr : null;
+        },
+      }),
+    ];
+  },
+});
+
+export function editorExtensions(placeholder: string, history = true) {
   return [
     StarterKit.configure({
-      heading: { levels: [2, 3] },
+      ...(history ? {} : { undoRedo: false }),
+      heading: false,
       link: {
         openOnClick: false,
         autolink: true,
         defaultProtocol: "https",
       },
     }),
+    HeadingWithId,
+    HeadingIds,
+    sectionBlock,
+    ideaBlock,
+    ficheBlock,
+    TextStyle,
+    Color,
+    Highlight.configure({ multicolor: true }),
+    TextAlign.configure({ types: ["heading", "paragraph"] }),
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    Image.configure({ allowBase64: false }),
     Placeholder.configure({
       placeholder,
       emptyEditorClass: "is-editor-empty",

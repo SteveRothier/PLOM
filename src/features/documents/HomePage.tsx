@@ -202,22 +202,19 @@ export function HomePage() {
       {loading ? <p className="text-sm text-muted">{t("app.loading")}</p> : null}
 
       {!loading && documents.length === 0 && !query.trim() ? (
-        <p className="max-w-md text-sm leading-relaxed text-muted">{t("home.empty")}</p>
+        <div className="flex flex-wrap items-center gap-4">
+          <p className="max-w-md text-sm leading-relaxed text-muted">{t("home.empty")}</p>
+          <Button onClick={() => void onCreate()} disabled={creating}>
+            <Plus size={16} aria-hidden />
+            {creating ? t("home.creating") : t("home.create")}
+          </Button>
+        </div>
       ) : null}
 
       {!loading && nothingMatches ? <p className="text-sm text-muted">{t("home.emptySearch")}</p> : null}
 
-      {!loading && !nothingMatches ? (
+      {!loading && documents.length > 0 && !nothingMatches ? (
         <div className="space-y-10">
-          <DocumentSection
-            title={t("home.recent")}
-            documents={groups.recent}
-            userId={userId}
-            viewMode={viewMode}
-            query={query}
-            onDuplicate={onDuplicate}
-            onDelete={setPendingDelete}
-          />
           <DocumentSection
             title={t("home.personal")}
             documents={groups.personal}
@@ -227,16 +224,17 @@ export function HomePage() {
             onDuplicate={onDuplicate}
             onDelete={setPendingDelete}
           />
-          <DocumentSection
-            title={t("home.shared")}
-            documents={groups.shared}
-            userId={userId}
-            viewMode={viewMode}
-            query={query}
-            empty={t("home.emptyShared")}
-            onDuplicate={onDuplicate}
-            onDelete={setPendingDelete}
-          />
+          {groups.shared.length > 0 ? (
+            <DocumentSection
+              title={t("home.shared")}
+              documents={groups.shared}
+              userId={userId}
+              viewMode={viewMode}
+              query={query}
+              onDuplicate={onDuplicate}
+              onDelete={setPendingDelete}
+            />
+          ) : null}
         </div>
       ) : null}
 
@@ -374,10 +372,10 @@ function DocumentSection({
       <h2 className="text-xs font-medium tracking-[0.16em] text-muted uppercase">{title}</h2>
       {documents.length === 0 ? <p className="mt-3 text-sm text-muted">{empty}</p> : null}
       {documents.length > 0 ? (
-        <ul className={viewMode === "grid" ? "mt-3 grid gap-px overflow-hidden rounded-xl bg-line sm:grid-cols-2" : "mt-2 divide-y divide-line"}>
+        <ul className={viewMode === "grid" ? "mt-3 grid gap-3 sm:grid-cols-2" : "mt-2 divide-y divide-line"}>
           {documents.map((document) => (
-            <li key={document.id} className={viewMode === "grid" ? "bg-paper" : ""}>
-              <div className="flex items-start gap-3 py-3">
+            <li key={document.id} className={viewMode === "grid" ? "rounded-xl border border-line px-4 py-4" : ""}>
+              <div className={`flex items-start gap-3 ${viewMode === "grid" ? "" : "py-3"}`}>
                 <Link to={`/d/${document.id}`} className="min-w-0 flex-1 no-underline">
                   <span className="block truncate font-reading text-xl text-ink">
                     {document.title.trim() || t("documents.untitled")}

@@ -1,4 +1,6 @@
+import type { JSONContent } from "@tiptap/core";
 import { duplicateTitle } from "../lib/documents";
+import { emptyPage } from "../lib/page";
 import { copyCompartmentTree } from "./compartments";
 import type { DocumentRecord, MemberRole, Visibility } from "../types/documents";
 import { getSupabase } from "./supabase";
@@ -69,6 +71,19 @@ export async function listDocuments(scope: "active" | "trash") {
   return ((data ?? []) as DocumentRow[]).map((row) => toRecord(row, userId));
 }
 
+export async function getDocumentBody(id: string) {
+  const { data, error } = await getSupabase().from("documents").select("body").eq("id", id).maybeSingle();
+  if (error) throw new Error("Impossible d’ouvrir ce document.");
+  const body = data && typeof data === "object" && "body" in data ? (data.body as JSONContent | null) : null;
+  if (!body || body.type !== "doc") return emptyPage();
+  return body;
+}
+
+export async function saveDocumentBody(id: string, body: JSONContent) {
+  const { error } = await getSupabase().from("documents").update({ body }).eq("id", id);
+  if (error) throw new Error("Impossible d’enregistrer le document.");
+}
+
 export async function getDocument(id: string) {
   const userId = await currentUserId();
   const { data, error } = await getSupabase().from("documents").select(columns).eq("id", id).maybeSingle();
@@ -120,6 +135,8 @@ export async function duplicateDocument(source: Pick<DocumentRecord, "id" | "tit
   if (error) throw new Error("Impossible de dupliquer le document.");
   const copy = assertRow(data, userId);
   try {
+    const sourceBody = await getDocumentBody(source.id);
+    await saveDocumentBody(copy.id, sourceBody);
     await copyCompartmentTree(source.id, copy.id);
   } catch (caught) {
     await softDeleteDocument(copy.id).catch(() => undefined);

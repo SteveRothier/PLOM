@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "./Button";
@@ -7,8 +8,11 @@ type Props = {
   title: string;
   description: string;
   confirmLabel: string;
+  confirmVariant?: "primary" | "danger";
+  confirmDisabled?: boolean;
   alternateLabel?: string;
   cancelLabel: string;
+  children?: ReactNode;
   onConfirm: () => void;
   onAlternate?: () => void;
   onClose: () => void;
@@ -19,8 +23,11 @@ export function Dialog({
   title,
   description,
   confirmLabel,
+  confirmVariant = "danger",
+  confirmDisabled = false,
   alternateLabel,
   cancelLabel,
+  children,
   onConfirm,
   onAlternate,
   onClose,
@@ -51,6 +58,7 @@ export function Dialog({
           {title}
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-muted">{description}</p>
+        {children ? <div className="mt-4">{children}</div> : null}
         <div className="mt-6 flex justify-end gap-2">
           <Button ref={cancelRef} variant="quiet" onClick={onClose}>
             {cancelLabel}
@@ -60,7 +68,7 @@ export function Dialog({
               {alternateLabel}
             </Button>
           ) : null}
-          <Button variant="danger" onClick={onConfirm}>
+          <Button variant={confirmVariant} disabled={confirmDisabled} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

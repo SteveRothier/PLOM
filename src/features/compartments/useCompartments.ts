@@ -437,5 +437,6 @@ export function useCompartments(documentId: string, enabled: boolean) {
     setCollapsed,
     insertTree,
     retry,
+    reload,
   };
 }

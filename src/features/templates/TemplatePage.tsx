@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Banner, Splash } from "../../components/layout/Chrome";
+import { Banner, Logo, Splash } from "../../components/layout/Chrome";
 import { DocumentShell } from "../../components/layout/DocumentShell";
 import { Button } from "../../components/ui/Button";
 import { Outline } from "../compartments/Outline";
@@ -93,32 +93,42 @@ export function TemplatePage() {
 
   return (
     <DocumentShell
-      title={editor.title}
-      onTitleChange={editor.setTitle}
-      readOnly={!editor.editable}
-      description={{
-        value: editor.description,
-        onChange: editor.setDescription,
-        label: t("templates.description"),
-        placeholder: t("templates.description"),
-      }}
-      status={
-        editor.editable ? (
-          <TemplateSave status={editor.status} onRetry={editor.retry} />
-        ) : (
-          <span className="text-xs text-muted">{t("templates.builtIn")}</span>
-        )
-      }
-      menu={
-        <div className="flex items-center gap-2">
-          {editor.template.builtIn ? (
-            <Button variant="quiet" onClick={() => void personalize()} disabled={working}>
-              {t("templates.personalize")}
+      bar={
+        <div className="flex items-center gap-3 border-b border-line/80 px-3 py-2">
+          <Logo compact />
+          <div className="group/title min-w-0 flex-1">
+            <input
+              value={editor.title}
+              readOnly={!editor.editable}
+              aria-label={t("documents.untitled")}
+              placeholder={t("documents.untitled")}
+              onChange={(event) => editor.setTitle(event.target.value)}
+              className="w-full bg-transparent font-reading text-xl text-ink outline-none placeholder:text-muted/70 read-only:cursor-default"
+            />
+            <input
+              value={editor.description}
+              readOnly={!editor.editable}
+              aria-label={t("templates.description")}
+              placeholder={t("templates.description")}
+              onChange={(event) => editor.setDescription(event.target.value)}
+              className="mt-0.5 w-full bg-transparent text-sm text-muted outline-none placeholder:text-muted/50 read-only:cursor-default"
+            />
+          </div>
+          {editor.editable ? (
+            <TemplateSave status={editor.status} onRetry={editor.retry} />
+          ) : (
+            <span className="text-xs text-muted">{t("templates.builtIn")}</span>
+          )}
+          <div className="flex items-center gap-2">
+            {editor.template.builtIn ? (
+              <Button variant="quiet" onClick={() => void personalize()} disabled={working}>
+                {t("templates.personalize")}
+              </Button>
+            ) : null}
+            <Button onClick={() => void useTemplate()} disabled={working}>
+              {t("templates.use")}
             </Button>
-          ) : null}
-          <Button onClick={() => void useTemplate()} disabled={working}>
-            {t("templates.use")}
-          </Button>
+          </div>
         </div>
       }
       plan={

@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ReadingContent } from "../../editor/ReadingContent";
 import { RichText, type SlashCreate } from "../../editor/RichText";
+import { useCollab } from "../collab/DocumentCollab";
+import { useOpenSync } from "../collab/useOpenSync";
 import { childrenOf, hasChildren } from "../../lib/compartments";
 import { Dialog } from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
@@ -29,6 +31,8 @@ type Props = {
   onDuplicate: (id: string) => void;
   onTransform: (id: string) => void;
   onToggle: (id: string, collapsed: boolean) => void;
+  renameId?: string | null;
+  onRenameHandled?: () => void;
 };
 
 export function CompartmentList({
@@ -49,6 +53,8 @@ export function CompartmentList({
   onDuplicate,
   onTransform,
   onToggle,
+  renameId = null,
+  onRenameHandled,
 }: Props) {
   const { t } = useTranslation();
   const [pending, setPending] = useState<Compartment | null>(null);
@@ -75,7 +81,7 @@ export function CompartmentList({
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (document.querySelector("[role=dialog]")?.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-writing]")) return;
+      if (target instanceof Element && target.closest("[data-writing], [data-editor-chrome], [role=menu]")) return;
       const root = document.getElementById(`compartment-${openId}`);
       if (root?.contains(target)) return;
       onClose();
@@ -122,6 +128,14 @@ export function CompartmentList({
     setEndTarget(null);
   }, [endTarget]);
 
+  const collab = useCollab();
+  const collabRef = useRef(collab);
+  collabRef.current = collab;
+  useEffect(() => {
+    collabRef.current?.setOpenCompartment(openId);
+    return () => collabRef.current?.setOpenCompartment(null);
+  }, [openId]);
+
   return (
     <div className="flex flex-1 flex-col">
       {roots.map((item) => (
@@ -144,6 +158,8 @@ export function CompartmentList({
             onDuplicate={onDuplicate}
             onTransform={onTransform}
             onToggle={onToggle}
+            renameId={renameId}
+            onRenameHandled={onRenameHandled}
           />
         ))}
       <div className="min-h-16 flex-1" />
@@ -225,6 +241,8 @@ function CompartmentBranch({
   onDuplicate,
   onTransform,
   onToggle,
+  renameId = null,
+  onRenameHandled,
 }: {
   item: Compartment;
   items: Compartment[];
@@ -243,8 +261,11 @@ function CompartmentBranch({
   onDuplicate: (id: string) => void;
   onTransform: (id: string) => void;
   onToggle: (id: string, collapsed: boolean) => void;
+  renameId?: string | null;
+  onRenameHandled?: () => void;
 }) {
   const { t } = useTranslation();
+  const collab = useCollab();
   const [naming, setNaming] = useState(false);
   const open = editable && openId === item.id;
   const focusEndToken = endTarget?.id === item.id ? endTarget.token : 0;
@@ -275,6 +296,13 @@ function CompartmentBranch({
   }
 
   useEffect(() => {
+    if (!renameId || renameId !== item.id) return;
+    setNaming(true);
+    onOpen(item.id);
+    onRenameHandled?.();
+  }, [renameId, item.id, onOpen, onRenameHandled]);
+
+  useEffect(() => {
     if (!naming) return;
     document.getElementById(`compartment-title-${item.id}`)?.focus();
   }, [naming, item.id]);
@@ -287,7 +315,15 @@ function CompartmentBranch({
 
   return (
     <div>
-      <article id={`compartment-${item.id}`} className="group/head relative my-1">
+      <article
+        id={`compartment-${item.id}`}
+        className={`group/head relative my-5 border-l-2 pl-4 ${
+          item.type === "idea" ? "border-accent/45" : item.type === "fiche" ? "border-muted/80" : "border-line"
+        }`}
+      >
+        <p className="mb-1 text-[0.65rem] font-medium tracking-[0.14em] text-muted uppercase">
+          {t(`compartments.${item.type}`)}
+        </p>
         {editable ? (
           <div className={`absolute top-0 right-0 z-10 ${open ? "" : "opacity-0 group-hover/head:opacity-100 focus-within:opacity-100"}`}>
             <Menu
@@ -391,17 +427,33 @@ function CompartmentBranch({
             <FicheFields fields={item.fields} onChange={(fields) => onPatch(item.id, { fields })} />
           ) : (
             <div className="mt-1">
-              <RichText
-                key={item.id}
-                initialContent={item.content}
-                editable
-                placeholder={t("compartments.placeholder")}
-                templates={templates}
-                onChange={(content) => onPatch(item.id, { content })}
-                onCreateCompartment={(type) => onInsert(item, type)}
-                onInsertTemplate={(templateId) => onInsertTemplate?.(templateId, item.parentId, index + 1)}
-                focusEndToken={focusEndToken}
-              />
+              {collab ? (
+                <SyncedText
+                  item={item}
+                  templates={templates}
+                  focusEndToken={focusEndToken}
+                  onChange={(content) => onPatch(item.id, { content })}
+                  onCreate={(type) => onInsert(item, type)}
+                  onTemplate={
+                    onInsertTemplate
+                      ? (templateId) => onInsertTemplate(templateId, item.parentId, index + 1)
+                      : undefined
+                  }
+                />
+              ) : (
+                <RichText
+                  key={item.id}
+                  compartmentId={item.id}
+                  initialContent={item.content}
+                  editable
+                  placeholder={t("compartments.placeholder")}
+                  templates={templates}
+                  onChange={(content) => onPatch(item.id, { content })}
+                  onCreateCompartment={(type) => onInsert(item, type)}
+                  onInsertTemplate={(templateId) => onInsertTemplate?.(templateId, item.parentId, index + 1)}
+                  focusEndToken={focusEndToken}
+                />
+              )}
             </div>
           )
         ) : item.type === "fiche" ? (
@@ -439,6 +491,8 @@ function CompartmentBranch({
               onDuplicate={onDuplicate}
               onTransform={onTransform}
               onToggle={onToggle}
+              renameId={renameId}
+              onRenameHandled={onRenameHandled}
             />
           ))}
     </div>
@@ -475,6 +529,7 @@ function FicheFields({
             <input
               value={field.label}
               aria-label={t("compartments.fieldLabel")}
+              data-field-label={field.id}
               onChange={(event) =>
                 onChange(fields.map((entry) => (entry.id === field.id ? { ...entry, label: event.target.value } : entry)))
               }
@@ -496,6 +551,7 @@ function FicheFields({
               onChange(fields.map((entry) => (entry.id === field.id ? { ...entry, value: event.target.value } : entry)))
             }
             data-field-value=""
+            data-field-id={field.id}
             className="mt-1 w-full border-b border-line bg-transparent py-1 text-base outline-none placeholder:text-muted/60"
           />
         </div>
@@ -510,5 +566,44 @@ function FicheFields({
         {t("compartments.addField")}
       </button>
     </div>
+  );
+}
+
+function SyncedText({
+  item,
+  templates,
+  focusEndToken,
+  onChange,
+  onCreate,
+  onTemplate,
+}: {
+  item: Compartment;
+  templates: SlashTemplate[];
+  focusEndToken: number;
+  onChange: (content: Compartment["content"]) => void;
+  onCreate: (type: SlashCreate) => void;
+  onTemplate?: (templateId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const collab = useCollab();
+  const binding = useOpenSync(item.id, item.content);
+  if (!collab?.user || !binding) return <ReadingContent content={item.content} />;
+  return (
+    <RichText
+      compartmentId={item.id}
+      initialContent={item.content}
+      editable
+      placeholder={t("compartments.placeholder")}
+      templates={templates}
+      collaboration={{
+        document: binding.document,
+        awareness: binding.awareness,
+        user: { name: collab.user.name, color: collab.user.color },
+      }}
+      onChange={onChange}
+      onCreateCompartment={onCreate}
+      onInsertTemplate={onTemplate}
+      focusEndToken={focusEndToken}
+    />
   );
 }
