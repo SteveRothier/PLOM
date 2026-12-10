@@ -12,25 +12,28 @@ import { SidePanel } from "../../components/layout/SidePanel";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
-import type { JSONContent } from "@tiptap/core";
+import type { Editor, JSONContent } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { DocumentCollab } from "../collab/DocumentCollab";
 import { Presence } from "../collab/Presence";
 import { PageCanvas } from "./PageCanvas";
 import { Outline } from "../compartments/Outline";
 import { useEditorSession } from "../../editor/session";
+import { childrenOf } from "../../lib/compartments";
 import { canDeleteDocument, canDuplicateDocument, canEditMetadata, canInvite } from "../../lib/documents";
 import { pageMarkdown } from "../../lib/markdown";
 import { combineStatus } from "../../lib/saveStatus";
 import {
+  duplicateOutlinePiece,
   emptyBlock,
   emptyPage,
   hasNestedBlocks,
-  moveOutlineNode,
+  moveOutlinePiece,
   outlineFromPage,
   pageCounts,
   pageFromCompartments,
   reassignIds,
+  removeOutlinePiece,
   removePageNode,
 } from "../../lib/page";
 import { templateNodesFromPage } from "../../lib/templates";
@@ -107,6 +110,7 @@ export function DocumentPage() {
   const writing = editable && !reading;
   const autosave = useAutosave(record, editable);
   const editor = useEditorSession((state) => state.editor);
+  const [followedId, setFollowedId] = useState<string | null>(null);
   const selected = useEditorState({
     editor,
     selector: (snapshot): SelectedBlock | null => {
@@ -126,6 +130,27 @@ export function DocumentPage() {
       return null;
     },
   });
+
+  useEffect(() => {
+    const root = document.querySelector(".document-scroll");
+    if (!(root instanceof HTMLElement)) return;
+    const sync = () => {
+      const current = useEditorSession.getState().editor;
+      const fromCursor = current ? headingIdBefore(current) : null;
+      if (fromCursor && headingVisible(root, fromCursor)) {
+        setFollowedId(fromCursor);
+        return;
+      }
+      setFollowedId(topVisibleHeading(root) ?? fromCursor);
+    };
+    sync();
+    editor?.on("selectionUpdate", sync);
+    root.addEventListener("scroll", sync, { passive: true });
+    return () => {
+      editor?.off("selectionUpdate", sync);
+      root.removeEventListener("scroll", sync);
+    };
+  }, [editor]);
 
   useEffect(() => {
     if (!record) {
@@ -428,7 +453,7 @@ export function DocumentPage() {
           <Outline
             items={outline}
             editable={writing}
-            selectedId={selected?.id ?? null}
+            selectedId={followedId ?? selected?.id ?? null}
             onOpen={(id) => {
               useUiStore.getState().setPlanDrawer(false);
               document.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -436,7 +461,21 @@ export function DocumentPage() {
             onPlace={(id, parentId, index) => {
               const current = useEditorSession.getState().editor;
               if (!current) return;
-              replacePage(moveOutlineNode(current.getJSON(), id, parentId, index));
+              const dragged = outline.find((item) => item.id === id);
+              const scope = dragged?.type === "heading" ? "section" : "node";
+              const peers = childrenOf(outline, parentId).filter((item) => item.id !== id);
+              const body = current.getJSON();
+              if (index < peers.length) {
+                const target = peers[index];
+                if (target) replacePage(moveOutlinePiece(body, id, target.id, "before", scope));
+                return;
+              }
+              const last = peers[peers.length - 1];
+              if (last) {
+                replacePage(moveOutlinePiece(body, id, last.id, "after", scope));
+                return;
+              }
+              replacePage(moveOutlinePiece(body, id, parentId, "into", scope));
             }}
             onToggle={(id, collapsed) => {
               const current = useEditorSession.getState().editor;
@@ -452,12 +491,27 @@ export function DocumentPage() {
               });
             }}
             onRename={(id) => {
+              document.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              const current = useEditorSession.getState().editor;
+              let heading = false;
+              current?.state.doc.descendants((node, pos) => {
+                if (heading || node.attrs.id !== id || node.type.name !== "heading") return;
+                current.chain().focus().setTextSelection({ from: pos + 1, to: pos + node.nodeSize - 1 }).run();
+                heading = true;
+                return false;
+              });
+              if (heading) return;
               const input = document.querySelector(`[data-block-id="${CSS.escape(id)}"] input`);
               if (input instanceof HTMLElement) input.focus();
             }}
             onDuplicate={(id) => {
               const current = useEditorSession.getState().editor;
-              current?.commands.command(({ tr, state }) => {
+              if (!current) return;
+              if (outline.find((item) => item.id === id)?.type === "heading") {
+                replacePage(duplicateOutlinePiece(current.getJSON(), id, "section"));
+                return;
+              }
+              current.commands.command(({ tr, state }) => {
                 let found = false;
                 state.doc.descendants((node, pos) => {
                   if (found || node.attrs.id !== id) return;
@@ -632,16 +686,35 @@ export function DocumentPage() {
       </Dialog>
       <Dialog
         open={outlineTarget !== null}
-        title={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteParentTitle") : t("compartments.deleteTitle")}
-        description={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteParentBody") : t("compartments.deleteBody")}
-        confirmLabel={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteWithChildren") : t("compartments.delete")}
-        alternateLabel={outlineTarget && hasNestedBlocks(page, outlineTarget) ? t("compartments.promoteChildren") : undefined}
+        title={
+          outlineTarget && outline.find((item) => item.id === outlineTarget)?.type === "heading"
+            ? t("compartments.deleteHeadingTitle")
+            : outlineTarget && hasNestedBlocks(page, outlineTarget)
+              ? t("compartments.deleteParentTitle")
+              : t("compartments.deleteTitle")
+        }
+        description={
+          outlineTarget && outline.find((item) => item.id === outlineTarget)?.type === "heading"
+            ? t("compartments.deleteHeadingBody")
+            : outlineTarget && hasNestedBlocks(page, outlineTarget)
+              ? t("compartments.deleteParentBody")
+              : t("compartments.deleteBody")
+        }
+        confirmLabel={outlineTarget && outline.find((item) => item.id === outlineTarget)?.type !== "heading" && hasNestedBlocks(page, outlineTarget) ? t("compartments.deleteWithChildren") : t("compartments.delete")}
+        alternateLabel={outlineTarget && outline.find((item) => item.id === outlineTarget)?.type !== "heading" && hasNestedBlocks(page, outlineTarget) ? t("compartments.promoteChildren") : undefined}
         cancelLabel={t("documents.cancel")}
         onClose={() => setOutlineTarget(null)}
         onConfirm={() => {
           if (!outlineTarget) return;
           const current = useEditorSession.getState().editor;
-          if (current) replacePage(removePageNode(current.getJSON(), outlineTarget, "subtree"));
+          if (current) {
+            const heading = outline.find((item) => item.id === outlineTarget)?.type === "heading";
+            replacePage(
+              heading
+                ? removeOutlinePiece(current.getJSON(), outlineTarget, "section")
+                : removePageNode(current.getJSON(), outlineTarget, "subtree"),
+            );
+          }
           setOutlineTarget(null);
         }}
         onAlternate={
@@ -656,6 +729,35 @@ export function DocumentPage() {
       />
     </DocumentCollab>
   );
+}
+
+function headingIdBefore(editor: Editor) {
+  let found: string | null = null;
+  editor.state.doc.nodesBetween(0, editor.state.selection.from, (node) => {
+    if (node.type.name === "heading" && typeof node.attrs.id === "string") found = node.attrs.id;
+  });
+  return found;
+}
+
+function headingVisible(root: HTMLElement, id: string) {
+  const node = root.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
+  if (!(node instanceof HTMLElement)) return false;
+  const box = root.getBoundingClientRect();
+  const rect = node.getBoundingClientRect();
+  return rect.bottom > box.top && rect.top < box.bottom;
+}
+
+function topVisibleHeading(root: HTMLElement) {
+  const box = root.getBoundingClientRect();
+  let best: { id: string; top: number } | null = null;
+  for (const heading of root.querySelectorAll("h1[data-block-id], h2[data-block-id], h3[data-block-id], h4[data-block-id], h5[data-block-id]")) {
+    const id = heading.getAttribute("data-block-id");
+    if (!id) continue;
+    const rect = heading.getBoundingClientRect();
+    if (rect.bottom <= box.top || rect.top >= box.bottom) continue;
+    if (!best || rect.top < best.top) best = { id, top: rect.top };
+  }
+  return best?.id ?? null;
 }
 
 function findBlock(body: JSONContent, id: string): JSONContent | null {

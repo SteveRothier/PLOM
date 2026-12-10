@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { JSONContent } from "@tiptap/core";
-import { allowedAlignment, allowedFontSize, allowedHighlight, allowedImageWidth, allowedLineHeight, allowedTextColor } from "./palette";
+import { allowedAlignment, allowedFontFamily, allowedFontSize, allowedHighlight, allowedImageWidth, allowedLineHeight, allowedParagraphSpace, allowedTextColor } from "./palette";
 import { fileUrl } from "../services/files";
 import { safeHttpUrl } from "../lib/httpUrl";
 import { plainText } from "../lib/tiptapText";
@@ -29,7 +29,7 @@ function Block({ node }: { node: JSONContent }) {
     case "paragraph":
       return <p style={alignStyle(node)}>{renderInline(children)}</p>;
     case "heading": {
-      const level = node.attrs?.level === 3 ? "h3" : "h2";
+      const level = headingTag(node.attrs?.level);
       const Tag = level;
       return <Tag style={alignStyle(node)}>{renderInline(children)}</Tag>;
     }
@@ -113,8 +113,9 @@ function applyMarks(text: string, marks: NonNullable<JSONContent["marks"]>): Rea
     if (mark.type === "textStyle") {
       const color = allowedTextColor(mark.attrs?.color);
       const fontSize = allowedFontSize(mark.attrs?.fontSize);
-      if (!color && !fontSize) return child;
-      return <span style={{ color: color ?? undefined, fontSize: fontSize ?? undefined }}>{child}</span>;
+      const fontFamily = allowedFontFamily(mark.attrs?.fontFamily);
+      if (!color && !fontSize && !fontFamily) return child;
+      return <span style={{ color: color ?? undefined, fontSize: fontSize ?? undefined, fontFamily: fontFamily ?? undefined }}>{child}</span>;
     }
     if (mark.type === "highlight") {
       const color = allowedHighlight(mark.attrs?.color);
@@ -134,11 +135,26 @@ function applyMarks(text: string, marks: NonNullable<JSONContent["marks"]>): Rea
   }, text);
 }
 
+function headingTag(level: unknown) {
+  if (level === 1) return "h1";
+  if (level === 3) return "h3";
+  if (level === 4) return "h4";
+  if (level === 5) return "h5";
+  return "h2";
+}
+
 function alignStyle(node: JSONContent): CSSProperties | undefined {
   const align = allowedAlignment(node.attrs?.textAlign);
   const lineHeight = allowedLineHeight(node.attrs?.lineHeight);
-  if (!align && !lineHeight) return undefined;
-  return { textAlign: align ?? undefined, lineHeight: lineHeight ?? undefined };
+  const spaceBefore = allowedParagraphSpace(node.attrs?.spaceBefore);
+  const spaceAfter = allowedParagraphSpace(node.attrs?.spaceAfter);
+  if (!align && !lineHeight && !spaceBefore && !spaceAfter) return undefined;
+  return {
+    textAlign: align ?? undefined,
+    lineHeight: lineHeight ?? undefined,
+    marginTop: spaceBefore ?? undefined,
+    marginBottom: spaceAfter ?? undefined,
+  };
 }
 
 function FileLink({ path, name }: { path: string; name: string }) {

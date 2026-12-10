@@ -1,10 +1,10 @@
-import { useState } from "react";
-import { ChevronRight, Copy, Heading, Heading2, Lightbulb, NotebookPen, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronRight, Copy, Heading2, Lightbulb, NotebookPen, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { childrenOf, dropDestination, hasChildren, type DropPlace } from "../../lib/compartments";
 import type { OutlineNode } from "../../lib/page";
 import type { CompartmentType } from "../../types/compartments";
-import { Menu } from "../../components/ui/Menu";
+import { Menu, type MenuItem } from "../../components/ui/Menu";
 
 type Props = {
   items: OutlineNode[];
@@ -33,6 +33,29 @@ export function Outline({
 }: Props) {
   const { t } = useTranslation();
   const roots = childrenOf(items, null);
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const row = document.querySelector(`#document-plan [data-outline-id="${CSS.escape(selectedId)}"]`);
+    if (!(row instanceof HTMLElement)) return;
+    const pane = row.closest(".overflow-y-auto");
+    if (!(pane instanceof HTMLElement)) return;
+    const rowBox = row.getBoundingClientRect();
+    const paneBox = pane.getBoundingClientRect();
+    if (rowBox.top >= paneBox.top && rowBox.bottom <= paneBox.bottom) return;
+    row.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
+  function foldHeading(id: string) {
+    setFolded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   return (
     <div className="flex flex-col gap-0.5">
       {roots.length === 0 ? <p className="text-sm leading-relaxed text-muted">{t("nav.empty")}</p> : null}
@@ -44,9 +67,11 @@ export function Outline({
           depth={0}
           editable={editable}
           selectedId={selectedId}
+          folded={folded}
           onOpen={onOpen}
           onPlace={onPlace}
           onToggle={onToggle}
+          onFoldHeading={foldHeading}
           onRename={onRename}
           onDuplicate={onDuplicate}
           onRemove={onRemove}
@@ -71,7 +96,9 @@ export function Outline({
 }
 
 function TypeIcon({ type }: { type: OutlineNode["type"] }) {
-  const Icon = type === "idea" ? Lightbulb : type === "fiche" ? NotebookPen : type === "heading" ? Heading : Heading2;
+  if (type === "heading") return null;
+  const Icon = type === "idea" ? Lightbulb : type === "fiche" ? NotebookPen : type === "section" ? Heading2 : null;
+  if (!Icon) return null;
   return <Icon size={14} className="shrink-0 text-muted" aria-hidden />;
 }
 
@@ -81,9 +108,11 @@ function OutlineBranch({
   depth,
   editable,
   selectedId,
+  folded,
   onOpen,
   onPlace,
   onToggle,
+  onFoldHeading,
   onRename,
   onDuplicate,
   onRemove,
@@ -93,18 +122,26 @@ function OutlineBranch({
   depth: number;
   editable: boolean;
   selectedId: string | null;
+  folded: Set<string>;
   onOpen: (id: string) => void;
   onPlace: (id: string, parentId: string | null, index: number) => void;
   onToggle: (id: string, collapsed: boolean) => void;
+  onFoldHeading: (id: string) => void;
   onRename?: (id: string) => void;
   onDuplicate?: (id: string) => void;
   onRemove?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const [place, setPlace] = useState<DropPlace | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const nested = childrenOf(items, item.id);
   const label = item.title.trim() || t(`compartments.${item.type}`);
   const selected = item.id === selectedId;
+  const collapsed = item.type === "heading" ? folded.has(item.id) : item.collapsed;
+  const actions: MenuItem[] = [];
+  if (onRename) actions.push({ id: "rename", icon: <Pencil size={16} />, label: t("compartments.rename"), onSelect: () => onRename(item.id) });
+  if (onDuplicate) actions.push({ id: "duplicate", icon: <Copy size={16} />, label: t("compartments.duplicate"), onSelect: () => onDuplicate(item.id) });
+  if (onRemove) actions.push({ id: "delete", icon: <Trash2 size={16} />, label: t("compartments.delete"), tone: "danger", onSelect: () => onRemove(item.id) });
 
   function onDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -123,7 +160,8 @@ function OutlineBranch({
   return (
     <div>
       <div
-        className={`group relative flex items-center gap-1 rounded-lg pr-2 ${selected ? "bg-accent-soft" : ""} ${place === "before" ? "border-t-2 border-accent" : ""} ${place === "after" ? "border-b-2 border-accent" : ""} ${place === "inside" ? "bg-accent-soft" : ""}`}
+        data-outline-id={item.id}
+        className={`group relative flex items-center gap-1 rounded-lg pr-1 ${selected ? "bg-accent-soft" : ""} ${place === "before" ? "border-t-2 border-accent" : ""} ${place === "after" ? "border-b-2 border-accent" : ""} ${place === "inside" ? "bg-accent-soft" : ""}`}
         style={{ paddingLeft: `${depth * 12}px` }}
         onDragOver={(event) => {
           if (!editable) return;
@@ -139,20 +177,19 @@ function OutlineBranch({
           <button
             type="button"
             className="rounded-full p-1 text-muted hover:bg-ink/5"
-            aria-label={item.collapsed ? t("compartments.unfold") : t("compartments.fold")}
-            aria-expanded={!item.collapsed}
-            onClick={() => onToggle(item.id, !item.collapsed)}
+            aria-label={collapsed ? t("compartments.unfold") : t("compartments.fold")}
+            aria-expanded={!collapsed}
+            onClick={() => (item.type === "heading" ? onFoldHeading(item.id) : onToggle(item.id, !item.collapsed))}
           >
-            <ChevronRight size={14} className={`transition ${item.collapsed ? "" : "rotate-90"}`} aria-hidden />
+            <ChevronRight size={14} className={`transition ${collapsed ? "" : "rotate-90"}`} aria-hidden />
           </button>
-        ) : (
-          <span className="w-6" />
-        )}
+        ) : null}
         <TypeIcon type={item.type} />
         <button
           type="button"
           draggable={editable}
-          className={`min-w-0 flex-1 truncate py-1 text-left text-sm ${selected ? "text-accent" : "text-ink"} ${editable ? "pr-16" : ""}`}
+          title={label}
+          className={`min-w-0 flex-1 truncate py-1 text-left text-sm ${selected ? "text-accent" : "text-ink"} ${actions.length > 0 ? "group-hover:pr-7 group-focus-within:pr-7" : ""} ${menuOpen ? "pr-7" : ""}`}
           onDragStart={(event) => {
             event.dataTransfer.setData("text/plain", item.id);
             event.dataTransfer.effectAllowed = "move";
@@ -161,42 +198,13 @@ function OutlineBranch({
         >
           {label}
         </button>
-        {editable ? (
-          <div className="absolute top-0.5 right-1 hidden items-center group-focus-within:flex group-hover:flex">
-            {onRename ? (
-              <button
-                type="button"
-                className="rounded-full p-1 text-muted hover:bg-ink/5 hover:text-ink"
-                aria-label={t("compartments.rename")}
-                onClick={() => onRename(item.id)}
-              >
-                <Pencil size={13} aria-hidden />
-              </button>
-            ) : null}
-            {onDuplicate ? (
-              <button
-                type="button"
-                className="rounded-full p-1 text-muted hover:bg-ink/5 hover:text-ink"
-                aria-label={t("compartments.duplicate")}
-                onClick={() => onDuplicate(item.id)}
-              >
-                <Copy size={13} aria-hidden />
-              </button>
-            ) : null}
-            {onRemove ? (
-              <button
-                type="button"
-                className="rounded-full p-1 text-muted hover:bg-ink/5 hover:text-danger"
-                aria-label={t("compartments.delete")}
-                onClick={() => onRemove(item.id)}
-              >
-                <Trash2 size={13} aria-hidden />
-              </button>
-            ) : null}
+        {editable && actions.length > 0 ? (
+          <div className={`absolute top-0.5 right-0.5 ${menuOpen ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}>
+            <Menu align="end" label={t("compartments.actions")} items={actions} onOpenChange={setMenuOpen} />
           </div>
         ) : null}
       </div>
-      {item.collapsed
+      {collapsed
         ? null
         : nested.map((child) => (
             <OutlineBranch
@@ -206,9 +214,11 @@ function OutlineBranch({
               depth={depth + 1}
               editable={editable}
               selectedId={selectedId}
+              folded={folded}
               onOpen={onOpen}
               onPlace={onPlace}
               onToggle={onToggle}
+              onFoldHeading={onFoldHeading}
               onRename={onRename}
               onDuplicate={onDuplicate}
               onRemove={onRemove}

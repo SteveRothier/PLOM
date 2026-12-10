@@ -2,10 +2,11 @@ import type { Editor } from "@tiptap/react";
 import type { TFunction } from "i18next";
 import type { MenuItem } from "../components/ui/Menu";
 import { safeHttpUrl } from "../lib/httpUrl";
-import { applyTextColor, promptLink } from "./commands";
+import { applyFontSize, applyHighlight, applyLineHeight, applyTextColor, promptLink } from "./commands";
 import { fileUrl } from "../services/files";
+import { textStyles } from "./headings";
+import { pasteFromClipboard } from "./paste";
 import { fontSizes, highlightColors, imageWidths, lineHeights, textColors } from "./palette";
-import { applyFontSize, applyHighlight, applyLineHeight } from "./commands";
 
 type Kind = "image" | "file" | "table" | "link" | "text";
 
@@ -146,9 +147,18 @@ function linkItems(editor: Editor, t: TFunction): MenuItem[] {
 
 function textItems(editor: Editor, t: TFunction, collapsed: boolean, onComment: () => void): MenuItem[] {
   const format: MenuItem[] = [
-    { id: "p", label: t("chrome.paragraph"), onSelect: () => editor.chain().focus().setParagraph().run() },
-    { id: "h2", label: t("compartments.heading"), onSelect: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-    { id: "h3", label: t("compartments.subheading"), onSelect: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    ...textStyles.map((style) => ({
+      id: style.id,
+      label: t(style.labelKey),
+      labelStyle: { fontFamily: "var(--font-reading)", fontSize: style.size, fontWeight: style.weight },
+      checked: style.level
+        ? editor.isActive("heading", { level: style.level })
+        : !editor.isActive("heading"),
+      onSelect: () => {
+        if (!style.level) editor.chain().focus().setParagraph().run();
+        else editor.chain().focus().setHeading({ level: style.level }).run();
+      },
+    })),
     { id: "bold", label: t("compartments.bold"), onSelect: () => editor.chain().focus().toggleBold().run() },
     { id: "italic", label: t("compartments.italic"), onSelect: () => editor.chain().focus().toggleItalic().run() },
     {
@@ -226,7 +236,9 @@ async function cutSelection(editor: Editor) {
 }
 
 async function pasteSelection(editor: Editor) {
-  const text = await navigator.clipboard.readText();
-  if (!text) return;
-  editor.chain().focus().insertContent(text).run();
+  try {
+    await pasteFromClipboard(editor, "rich");
+  } catch {
+    return;
+  }
 }

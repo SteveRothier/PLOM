@@ -74,41 +74,66 @@ export function pageFromCompartments(items: PageSource[]): JSONContent {
   return content.length > 0 ? { type: "doc", content } : emptyPage();
 }
 
+function headingLevel(node: JSONContent) {
+  const level = node.attrs?.level;
+  return typeof level === "number" && level >= 1 && level <= 5 ? level : 1;
+}
+
 export function outlineFromPage(body: JSONContent): OutlineNode[] {
   const items: OutlineNode[] = [];
+  const positions = new Map<string | null, number>();
+  function add(item: Omit<OutlineNode, "position">) {
+    const position = positions.get(item.parentId) ?? 0;
+    positions.set(item.parentId, position + 1);
+    items.push({ ...item, position });
+  }
   function walk(nodes: JSONContent[] | undefined, parentId: string | null) {
-    let position = 0;
+    const stack: { id: string; level: number }[] = [];
     for (const node of nodes ?? []) {
       const id = typeof node.attrs?.id === "string" ? node.attrs.id : "";
       if (node.type === "heading") {
         if (!id) continue;
-        items.push({
+        const level = headingLevel(node);
+        while (stack.length > 0 && stack[stack.length - 1]!.level >= level) stack.pop();
+        const parent = stack[stack.length - 1]?.id ?? parentId;
+        add({
           id,
-          parentId,
-          position: position,
+          parentId: parent,
           type: "heading",
           title: plainText(node),
           collapsed: false,
         });
-        position += 1;
+        stack.push({ id, level });
         continue;
       }
       if (!isPageBlock(node) || !id) continue;
       const collapsed = node.attrs?.collapsed === true;
-      items.push({
+      const parent = stack[stack.length - 1]?.id ?? parentId;
+      add({
         id,
-        parentId,
-        position: position,
+        parentId: parent,
         type: node.type,
         title: typeof node.attrs?.title === "string" ? node.attrs.title : "",
         collapsed,
       });
-      position += 1;
       if (!collapsed) walk(node.content, id);
     }
   }
   walk(body.content, null);
   return items;
+}
+
+export function headingSectionEnd(list: JSONContent[], index: number) {
+  const node = list[index];
+  if (!node || node.type !== "heading") return index + 1;
+  const level = headingLevel(node);
+  let end = index + 1;
+  while (end < list.length) {
+    const next = list[end];
+    if (next?.type === "heading" && headingLevel(next) <= level) break;
+    end += 1;
+  }
+  return end;
 }
 
 function locate(body: JSONContent, id: string): { list: JSONContent[]; index: number } | null {
@@ -137,6 +162,83 @@ function outlineIndexes(list: JSONContent[]) {
     if (node.type === "heading" || isPageBlock(node)) indexes.push(index);
   });
   return indexes;
+}
+
+function pieceEnd(list: JSONContent[], index: number, scope: "node" | "section") {
+  if (scope === "section" && list[index]?.type === "heading") return headingSectionEnd(list, index);
+  return index + 1;
+}
+
+function sliceContains(list: JSONContent[], start: number, end: number, id: string) {
+  for (let index = start; index < end; index += 1) {
+    const node = list[index];
+    if (!node) continue;
+    if (node.attrs?.id === id || containsId(node, id)) return true;
+  }
+  return false;
+}
+
+export function moveOutlinePiece(
+  body: JSONContent,
+  id: string,
+  targetId: string | null,
+  place: "before" | "after" | "into",
+  scope: "node" | "section",
+): JSONContent {
+  const next = structuredClone(body);
+  const from = locate(next, id);
+  if (!from || !from.list[from.index]) return body;
+  const start = from.index;
+  const end = pieceEnd(from.list, start, scope);
+  if (targetId && sliceContains(from.list, start, end, targetId)) return body;
+  const slice = from.list.slice(start, end);
+  let destList = next.content ?? [];
+  let insertAt = destList.length;
+  if (targetId) {
+    const target = locate(next, targetId);
+    const targetNode = target?.list[target.index];
+    if (!target || !targetNode) return body;
+    if (place === "into" && isPageBlock(targetNode)) {
+      destList = targetNode.content ?? [];
+      if (!targetNode.content) targetNode.content = destList;
+      insertAt = destList.length;
+    } else if (place === "into") {
+      destList = target.list;
+      insertAt = target.index + 1;
+    } else if (place === "before") {
+      destList = target.list;
+      insertAt = target.index;
+    } else {
+      destList = target.list;
+      insertAt = targetNode.type === "heading" ? headingSectionEnd(target.list, target.index) : target.index + 1;
+    }
+  }
+  if (!next.content) next.content = destList;
+  from.list.splice(start, end - start);
+  if (from.list === destList && insertAt > start) insertAt -= end - start;
+  destList.splice(Math.max(0, Math.min(insertAt, destList.length)), 0, ...slice);
+  if ((next.content ?? []).length === 0) next.content = [{ type: "paragraph" }];
+  return next;
+}
+
+export function duplicateOutlinePiece(body: JSONContent, id: string, scope: "node" | "section"): JSONContent {
+  const next = structuredClone(body);
+  const from = locate(next, id);
+  if (!from || !from.list[from.index]) return body;
+  const end = pieceEnd(from.list, from.index, scope);
+  const slice = from.list.slice(from.index, end).map((node) => reassignIds(node));
+  from.list.splice(end, 0, ...slice);
+  return next;
+}
+
+export function removeOutlinePiece(body: JSONContent, id: string, scope: "node" | "section"): JSONContent {
+  const next = structuredClone(body);
+  const from = locate(next, id);
+  if (!from || !from.list[from.index]) return body;
+  const end = pieceEnd(from.list, from.index, scope);
+  from.list.splice(from.index, end - from.index);
+  if ((next.content ?? []).length === 0) next.content = [{ type: "paragraph" }];
+  return next;
 }
 
 export function moveOutlineNode(body: JSONContent, id: string, parentId: string | null, index: number): JSONContent {

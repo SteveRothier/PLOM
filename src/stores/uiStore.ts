@@ -5,7 +5,7 @@ type ViewMode = "list" | "grid";
 
 export type SideTab = "assistant" | "comments" | "history" | "properties";
 
-export const zoomSteps = [0.75, 0.9, 1, 1.1, 1.25, 1.5] as const;
+export const zoomSteps = [0.5, 0.75, 0.9, 1, 1.25, 1.5, 2] as const;
 
 type UiState = {
   viewMode: ViewMode;
@@ -14,6 +14,7 @@ type UiState = {
   sideOpen: boolean;
   sideTab: SideTab;
   zoom: number;
+  recentFonts: string[];
   reading: boolean;
   spellcheck: boolean;
   setViewMode: (viewMode: ViewMode) => void;
@@ -24,6 +25,7 @@ type UiState = {
   openSide: (tab: SideTab) => void;
   revealSide: (tab: SideTab) => void;
   setZoom: (zoom: number) => void;
+  rememberFont: (id: string) => void;
   zoomIn: () => void;
   zoomOut: () => void;
   setReading: (reading: boolean) => void;
@@ -49,6 +51,7 @@ export const useUiStore = create<UiState>()(
       sideOpen: false,
       sideTab: "properties",
       zoom: 1,
+      recentFonts: [],
       reading: false,
       spellcheck: true,
       setViewMode: (viewMode) => set({ viewMode }),
@@ -63,6 +66,10 @@ export const useUiStore = create<UiState>()(
         })),
       revealSide: (tab) => set({ sideTab: tab, sideOpen: true }),
       setZoom: (zoom) => set({ zoom }),
+      rememberFont: (id) =>
+        set((state) => ({
+          recentFonts: [id, ...state.recentFonts.filter((item) => item !== id)].slice(0, 4),
+        })),
       zoomIn: () =>
         set((state) => {
           const index = nearestZoomIndex(state.zoom);
@@ -90,6 +97,7 @@ export const useUiStore = create<UiState>()(
         sideOpen: state.sideOpen,
         sideTab: state.sideTab,
         zoom: state.zoom,
+        recentFonts: state.recentFonts,
         spellcheck: state.spellcheck,
       }),
     },

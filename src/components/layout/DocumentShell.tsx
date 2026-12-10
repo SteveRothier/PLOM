@@ -57,7 +57,7 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
             {planPane}
           </aside>
         ) : null}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="document-scroll min-h-0 min-w-0 flex-1 overflow-y-auto">
           <div className="sheet-scroll">
             <div
               data-writing=""

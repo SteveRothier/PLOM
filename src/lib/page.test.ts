@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyContent } from "../types/compartments";
 import { pageMarkdown } from "./markdown";
-import { isBlankPage, moveOutlineNode, pageFromCompartments, type PageSource } from "./page";
+import { isBlankPage, moveOutlineNode, moveOutlinePiece, outlineFromPage, pageFromCompartments, removeOutlinePiece, type PageSource } from "./page";
 
 function source(partial: Partial<PageSource> & Pick<PageSource, "id" | "parentId" | "position">): PageSource {
   return {
@@ -76,5 +76,65 @@ describe("page depuis les compartiments", () => {
     const page = pageFromCompartments(items);
     const moved = moveOutlineNode(page, "fiche", null, 0);
     expect(moved.content?.map((node) => node.attrs?.id)).toEqual(["fiche", "section"]);
+  });
+});
+
+function heading(id: string, level: number, text: string) {
+  return { type: "heading", attrs: { id, level }, content: [{ type: "text", text }] };
+}
+
+function paragraph(text: string) {
+  return { type: "paragraph", content: [{ type: "text", text }] };
+}
+
+describe("plan des titres", () => {
+  const page = {
+    type: "doc",
+    content: [
+      heading("title", 2, "Titre"),
+      paragraph("intro"),
+      heading("one", 3, "Un"),
+      paragraph("alpha"),
+      heading("two", 3, "Deux"),
+      paragraph("beta"),
+      {
+        type: "section",
+        attrs: { id: "block", title: "Bloc", collapsed: false, fields: [] },
+        content: [heading("inside", 2, "Dedans")],
+      },
+    ],
+  };
+
+  it("emboîte les titres selon leur niveau", () => {
+    const items = outlineFromPage(page);
+    expect(items.find((item) => item.id === "title")?.parentId).toBeNull();
+    expect(items.find((item) => item.id === "one")?.parentId).toBe("title");
+    expect(items.find((item) => item.id === "two")?.parentId).toBe("title");
+    expect(items.find((item) => item.id === "block")?.parentId).toBe("two");
+    expect(items.find((item) => item.id === "inside")?.parentId).toBe("block");
+  });
+
+  it("déplace un sous-titre avec son paragraphe", () => {
+    const moved = moveOutlinePiece(page, "two", "one", "before", "section");
+    expect(moved.content?.map((node) => node.attrs?.id ?? node.content?.[0]?.text)).toEqual([
+      "title",
+      "intro",
+      "two",
+      "beta",
+      "block",
+      "one",
+      "alpha",
+    ]);
+  });
+
+  it("retire le texte qui suit le titre", () => {
+    const removed = removeOutlinePiece(page, "one", "section");
+    expect(removed.content?.map((node) => node.attrs?.id ?? node.content?.[0]?.text)).toEqual([
+      "title",
+      "intro",
+      "two",
+      "beta",
+      "block",
+    ]);
   });
 });

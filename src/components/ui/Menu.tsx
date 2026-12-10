@@ -1,14 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 export type MenuItem = {
   id: string;
   label?: string;
+  labelStyle?: CSSProperties;
   onSelect?: () => void;
   tone?: "danger";
   disabled?: boolean;
+  checked?: boolean;
+  selected?: boolean;
+  heading?: boolean;
   shortcut?: string;
   icon?: ReactNode;
   children?: MenuItem[];
@@ -21,14 +25,17 @@ type Props = {
   label: string;
   items: MenuItem[];
   trigger?: "icon" | "text";
+  appearance?: "plain" | "field";
   align?: "start" | "end";
   disabled?: boolean;
   className?: string;
+  minWidth?: number;
+  triggerContent?: ReactNode;
   onOpenChange?: (open: boolean) => void;
 };
 
 export const menuPanelClass =
-  "z-50 min-w-64 rounded-md border border-line bg-paper-raised p-1 shadow-[0_8px_24px_rgba(28,25,21,0.08)]";
+  "z-50 min-w-64 max-h-[min(24rem,70vh)] overflow-y-auto rounded-md border border-line bg-paper-raised p-1 shadow-[0_8px_24px_rgba(28,25,21,0.08)]";
 
 export function useNarrowMenu() {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
@@ -42,7 +49,7 @@ export function useNarrowMenu() {
 }
 
 function enabledIndexes(items: MenuItem[]) {
-  return items.flatMap((item, index) => (item.separator || item.disabled ? [] : [index]));
+  return items.flatMap((item, index) => (item.separator || item.heading || item.disabled ? [] : [index]));
 }
 
 function clamp(anchor: Anchor, width: number, height: number, placement: "below" | "side", align: "start" | "end" = "start") {
@@ -58,7 +65,18 @@ function clamp(anchor: Anchor, width: number, height: number, placement: "below"
   return { top, left };
 }
 
-export function Menu({ label, items, trigger = "icon", align = "end", disabled = false, className = "", onOpenChange }: Props) {
+export function Menu({
+  label,
+  items,
+  trigger = "icon",
+  appearance = "plain",
+  align = "end",
+  disabled = false,
+  className = "",
+  minWidth,
+  triggerContent,
+  onOpenChange,
+}: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -85,20 +103,36 @@ export function Menu({ label, items, trigger = "icon", align = "end", disabled =
       <button
         ref={buttonRef}
         type="button"
-        aria-label={trigger === "icon" ? label : undefined}
+        aria-label={trigger === "text" && !triggerContent ? undefined : label}
+        title={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
         disabled={disabled}
         className={
-          trigger === "text"
-            ? "rounded-md px-2 py-1 text-sm whitespace-nowrap text-ink hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-40"
-            : "rounded-md p-1.5 text-muted hover:bg-ink/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+          triggerContent
+            ? "rounded-md p-1.5 text-ink hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-40"
+            : appearance === "field"
+              ? "flex h-7 max-w-44 items-center gap-0.5 rounded-md px-1.5 text-sm whitespace-nowrap text-ink hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-40"
+              : trigger === "text"
+                ? "rounded-md px-2 py-1 text-sm whitespace-nowrap text-ink hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-40"
+                : "rounded-md p-1.5 text-muted hover:bg-ink/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
         }
         onMouseDown={(event) => event.preventDefault()}
         onClick={toggle}
       >
-        {trigger === "text" ? label : <MoreHorizontal size={16} aria-hidden />}
+        {triggerContent ? (
+          triggerContent
+        ) : appearance === "field" ? (
+          <>
+            <span className="min-w-0 truncate">{label}</span>
+            <ChevronDown size={14} className="shrink-0 text-muted/80" aria-hidden />
+          </>
+        ) : trigger === "text" ? (
+          label
+        ) : (
+          <MoreHorizontal size={16} aria-hidden />
+        )}
       </button>
       {open && anchor ? (
         <FloatingMenu
@@ -107,6 +141,7 @@ export function Menu({ label, items, trigger = "icon", align = "end", disabled =
           items={items}
           anchor={anchor}
           align={align}
+          minWidth={minWidth}
           ignore={rootRef}
           onClose={() => setOpened(false)}
         />
@@ -121,6 +156,7 @@ export function FloatingMenu({
   items,
   anchor,
   align = "start",
+  minWidth,
   ignore,
   onClose,
 }: {
@@ -129,13 +165,14 @@ export function FloatingMenu({
   items: MenuItem[];
   anchor: Anchor;
   align?: "start" | "end";
+  minWidth?: number;
   ignore?: React.RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const narrow = useNarrowMenu();
   const [path, setPath] = useState<string[]>([]);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(() => enabledIndexes(items)[0] ?? 0);
   const [tick, setTick] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -168,7 +205,7 @@ export function FloatingMenu({
       }
       if (choices.length === 0) return;
       const at = choices.indexOf(active);
-      const currentIndex = at === -1 ? 0 : at;
+      const currentIndex = at === -1 ? -1 : at;
       if (event.key === "ArrowDown") {
         event.preventDefault();
         setActive(choices[(currentIndex + 1) % choices.length] ?? choices[0] ?? 0);
@@ -193,7 +230,7 @@ export function FloatingMenu({
         setPath((value) => value.slice(0, -1));
       } else if (event.key === "Enter") {
         const item = current[active];
-        if (!item || item.disabled || item.separator) return;
+        if (!item || item.disabled || item.separator || item.heading) return;
         event.preventDefault();
         if (item.children?.length) {
           setPath([...path, item.id]);
@@ -213,7 +250,7 @@ export function FloatingMenu({
   }, [active, choiceKey, current, ignore, narrow, onClose, path]);
 
   function choose(item: MenuItem, depth: number) {
-    if (item.disabled || item.separator) return;
+    if (item.disabled || item.separator || item.heading) return;
     if (item.children?.length) {
       setPath([...path.slice(0, depth), item.id]);
       setActive(enabledIndexes(item.children)[0] ?? 0);
@@ -251,6 +288,7 @@ export function FloatingMenu({
           anchor={index === 0 ? anchor : null}
           align={index === 0 ? align : "start"}
           tick={tick}
+          minWidth={minWidth}
           parentId={path[index - 1]}
           active={index === levels.length - 1 ? active : level.findIndex((item) => item.id === path[index])}
           onActive={index === levels.length - 1 ? setActive : undefined}
@@ -276,6 +314,7 @@ function Level({
   anchor,
   align,
   tick,
+  minWidth,
   parentId,
   active,
   onActive,
@@ -288,6 +327,7 @@ function Level({
   anchor: Anchor | null;
   align: "start" | "end";
   tick: number;
+  minWidth?: number;
   parentId?: string;
   active: number;
   onActive?: (index: number) => void;
@@ -324,7 +364,7 @@ function Level({
       role="menu"
       aria-label={label}
       className={`fixed ${menuPanelClass}`}
-      style={box ? { top: box.top, left: box.left } : { top: -9999, left: 0 }}
+      style={box ? { top: box.top, left: box.left, minWidth } : { top: -9999, left: 0, minWidth }}
       onMouseDown={(event) => event.preventDefault()}
     >
       <ItemList items={items} active={active} onActive={onActive} onChoose={onChoose} onHover={onHover} />
@@ -352,6 +392,10 @@ function ItemList({
       {items.map((item, index) =>
         item.separator ? (
           <div key={item.id} className="-mx-1 my-1 h-px bg-line" role="separator" />
+        ) : item.heading ? (
+          <p key={item.id} className="px-2 pt-2 pb-1 text-[11px] tracking-wide text-muted uppercase">
+            {item.label}
+          </p>
         ) : (
           <button
             key={item.id}
@@ -359,6 +403,7 @@ function ItemList({
             type="button"
             role="menuitem"
             aria-disabled={item.disabled || undefined}
+            aria-checked={item.checked || undefined}
             aria-haspopup={item.children?.length ? "menu" : undefined}
             disabled={item.disabled}
             className={`flex min-h-8 w-full items-center gap-3 rounded-sm text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -369,15 +414,19 @@ function ItemList({
                 : item.tone === "danger"
                   ? "text-danger hover:bg-ink/5"
                   : "text-ink hover:bg-ink/5"
-            } ${index === active && !item.disabled ? "bg-ink/5" : ""}`}
+            } ${index === active || item.selected || item.checked ? "bg-ink/5" : ""}`}
             onMouseEnter={() => {
               onActive?.(index);
               onHover?.(item);
             }}
             onClick={() => onChoose(item)}
           >
-            <span className="flex w-4 shrink-0 items-center justify-center">{item.icon}</span>
-            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            <span className="flex w-4 shrink-0 items-center justify-center">
+              {item.checked && !item.icon ? <Check size={14} aria-hidden /> : item.icon}
+            </span>
+            <span className="min-w-0 flex-1 truncate" style={item.labelStyle}>
+              {item.label}
+            </span>
             {item.shortcut ? <span className="shrink-0 text-xs text-muted">{item.shortcut}</span> : null}
             {item.children?.length ? <ChevronRight size={14} className="shrink-0 text-muted" aria-hidden /> : null}
           </button>

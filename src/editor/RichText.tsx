@@ -26,6 +26,8 @@ import { openStructure } from "../features/assistant/structure";
 import { fontSizes, highlightColors, lineHeights, textColors } from "./palette";
 import { emptyBlock } from "../lib/page";
 import { editorExtensions } from "./extensions";
+import { textStyles } from "./headings";
+import { sanitizePastedHtml } from "./paste";
 import { bodyMatchRanges } from "./find";
 import { useEditorSession } from "./session";
 import { useUiStore } from "../stores/uiStore";
@@ -173,13 +175,16 @@ export function RichText({
         editor.chain().focus().deleteRange(range).setHorizontalRule().run();
       },
     },
-    {
-      id: "heading",
-      label: t("compartments.heading"),
-      run: (editor, range) => {
-        editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run();
-      },
-    },
+    ...textStyles
+      .filter((style) => style.level)
+      .map((style) => ({
+        id: style.id,
+        label: t(style.labelKey),
+        run: (editor: Editor, range: { from: number; to: number }) => {
+          if (!style.level) return;
+          editor.chain().focus().deleteRange(range).setHeading({ level: style.level }).run();
+        },
+      })),
     {
       id: "paragraph",
       label: t("chrome.paragraph"),
@@ -302,6 +307,7 @@ export function RichText({
         class: "tiptap",
         "aria-label": label || placeholder,
       },
+      transformPastedHTML: (html) => sanitizePastedHtml(html),
       handleClick: (_view, _pos, event) => {
         const target = event.target;
         if (!(target instanceof Element)) return false;
@@ -445,8 +451,11 @@ export function RichText({
         bold: snapshot.editor.isActive("bold"),
         italic: snapshot.editor.isActive("italic"),
         underline: snapshot.editor.isActive("underline"),
+        heading1: snapshot.editor.isActive("heading", { level: 1 }),
         heading: snapshot.editor.isActive("heading", { level: 2 }),
         subheading: snapshot.editor.isActive("heading", { level: 3 }),
+        heading2: snapshot.editor.isActive("heading", { level: 4 }),
+        heading3: snapshot.editor.isActive("heading", { level: 5 }),
         bullet: snapshot.editor.isActive("bulletList"),
         ordered: snapshot.editor.isActive("orderedList"),
         quote: snapshot.editor.isActive("blockquote"),
@@ -571,8 +580,11 @@ function SelectionBar({
     italic: boolean;
     underline: boolean;
     strike: boolean;
+    heading1: boolean;
     heading: boolean;
     subheading: boolean;
+    heading2: boolean;
+    heading3: boolean;
     bullet: boolean;
     ordered: boolean;
     quote: boolean;
@@ -588,10 +600,31 @@ function SelectionBar({
 }) {
   const { t } = useTranslation();
   const plus: MenuItem[] = [
+    ...textStyles.map((style) => ({
+      id: `style-${style.id}`,
+      label: t(style.labelKey),
+      labelStyle: { fontFamily: "var(--font-reading)", fontSize: style.size, fontWeight: style.weight },
+      checked:
+        style.level === 1
+          ? marks.heading1
+          : style.level === 2
+            ? marks.heading
+            : style.level === 3
+              ? marks.subheading
+              : style.level === 4
+                ? marks.heading2
+                : style.level === 5
+                  ? marks.heading3
+                  : !marks.heading1 && !marks.heading && !marks.subheading && !marks.heading2 && !marks.heading3,
+      disabled: !editable,
+      onSelect: () => {
+        if (!style.level) editor.chain().focus().setParagraph().run();
+        else editor.chain().focus().setHeading({ level: style.level }).run();
+      },
+    })),
+    { id: "sep-styles", separator: true },
     ...(narrow
       ? [
-          { id: "h2", label: t("compartments.heading"), disabled: !editable, onSelect: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-          { id: "h3", label: t("compartments.subheading"), disabled: !editable, onSelect: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
           { id: "bullet", label: t("compartments.bulletList"), disabled: !editable, onSelect: () => editor.chain().focus().toggleBulletList().run() },
           { id: "ordered", label: t("compartments.orderedList"), disabled: !editable, onSelect: () => editor.chain().focus().toggleOrderedList().run() },
           { id: "link", label: t("compartments.link"), disabled: !editable, onSelect: onLink },
@@ -669,11 +702,20 @@ function SelectionBar({
           {narrow ? null : (
             <>
               <BarGap />
+              <FormatButton label={t("chrome.heading1")} pressed={marks.heading1} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}>
+                <span className="px-0.5 text-xs font-medium">T1</span>
+              </FormatButton>
               <FormatButton label={t("compartments.heading")} pressed={marks.heading} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
-                <span className="px-0.5 text-xs font-medium">H2</span>
+                <span className="px-0.5 text-xs font-medium">T</span>
               </FormatButton>
               <FormatButton label={t("compartments.subheading")} pressed={marks.subheading} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
-                <span className="px-0.5 text-xs font-medium">H3</span>
+                <span className="px-0.5 text-xs font-medium">St</span>
+              </FormatButton>
+              <FormatButton label={t("chrome.heading2")} pressed={marks.heading2} onClick={() => editor.chain().focus().toggleHeading({ level: 4 }).run()}>
+                <span className="px-0.5 text-xs font-medium">T2</span>
+              </FormatButton>
+              <FormatButton label={t("chrome.heading3")} pressed={marks.heading3} onClick={() => editor.chain().focus().toggleHeading({ level: 5 }).run()}>
+                <span className="px-0.5 text-xs font-medium">T3</span>
               </FormatButton>
               <FormatButton label={t("compartments.bulletList")} pressed={marks.bullet} onClick={() => editor.chain().focus().toggleBulletList().run()}>
                 <List size={15} aria-hidden />

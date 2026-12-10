@@ -10,11 +10,13 @@ import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
+import FontFamily from "@tiptap/extension-text-style/font-family";
 import FontSize from "@tiptap/extension-text-style/font-size";
 import { Plugin } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { commentMark } from "./commentMark";
 import { LineHeight } from "./lineHeight";
+import { ParagraphSpacing } from "./spacing";
 import { ficheBlock, ideaBlock, sectionBlock } from "./pageNodes";
 import { Subscript, Superscript } from "./scriptMarks";
 
@@ -29,7 +31,7 @@ const HeadingWithId = Heading.extend({
       },
     };
   },
-}).configure({ levels: [2, 3] });
+}).configure({ levels: [1, 2, 3, 4, 5] });
 
 const HeadingIds = Extension.create({
   name: "headingIds",
@@ -71,8 +73,10 @@ export function editorExtensions(placeholder: string, history = true) {
     ficheBlock,
     commentMark,
     TextStyle,
+    FontFamily,
     FontSize,
     LineHeight,
+    ParagraphSpacing,
     Superscript,
     Subscript,
     Color,

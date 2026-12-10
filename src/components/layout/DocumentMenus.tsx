@@ -59,10 +59,13 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { applyAlign, applyFontSize, applyHighlight, applyLineHeight, applyTextColor, promptImage, promptLink, useActiveEditor } from "../../editor/commands";
+import { applyAlign, applyFontFamily, applyFontSize, applyHighlight, applyTextColor, promptImage, promptLink, useActiveEditor } from "../../editor/commands";
+import { textStyles } from "../../editor/headings";
+import { pasteFromClipboard } from "../../editor/paste";
 import { openStructure } from "../../features/assistant/structure";
 import { fragmentMarkdown, markdownToContent } from "../../lib/markdown";
-import { fontSizes, highlightColors, lineHeights, textColors } from "../../editor/palette";
+import { defaultFontId, fontSizes, fonts, highlightColors, textColors } from "../../editor/palette";
+import { lineSpacingItems } from "./lineSpacingItems";
 import { useUiStore } from "../../stores/uiStore";
 import { Menu, type MenuItem } from "../ui/Menu";
 
@@ -124,9 +127,11 @@ export function DocumentMenus({
   const sideOpen = useUiStore((state) => state.sideOpen);
   const setSideOpen = useUiStore((state) => state.setSideOpen);
   const openSide = useUiStore((state) => state.openSide);
+  const rememberFont = useUiStore((state) => state.rememberFont);
   const spellcheck = useUiStore((state) => state.spellcheck);
   const toggleSpellcheck = useUiStore((state) => state.toggleSpellcheck);
   const ready = Boolean(editor) && editable;
+  const activeLevel = marks?.h1 ? 1 : marks?.h2 ? 2 : marks?.h3 ? 3 : marks?.h4 ? 4 : marks?.h5 ? 5 : null;
   const linkPrompt = t("compartments.linkPrompt");
   const listKind = marks?.listKind ?? "listItem";
 
@@ -168,18 +173,10 @@ export function DocumentMenus({
     editor.chain().focus().deleteSelection().run();
   }
 
-  async function onPaste() {
+  async function onPaste(mode: "rich" | "plain") {
     if (!editor) return;
     try {
-      const text = await navigator.clipboard.readText();
-      editor
-        .chain()
-        .focus()
-        .command(({ tr }) => {
-          tr.insertText(text);
-          return true;
-        })
-        .run();
+      await pasteFromClipboard(editor, mode);
     } catch {
       onNotice(t("chrome.clipboardError"));
     }
@@ -243,8 +240,8 @@ export function DocumentMenus({
           { id: "cut", icon: glyph(<Scissors size={16} />), label: t("chrome.cut"), shortcut: "Ctrl+X", disabled: !ready, onSelect: () => void onCut() },
           { id: "copy", icon: glyph(<Copy size={16} />), label: t("chrome.copy"), shortcut: "Ctrl+C", disabled: !editor, onSelect: () => void onCopy() },
           { id: "copy-md", icon: glyph(<FileText size={16} />), label: t("chrome.copyMarkdown"), disabled: !editor, onSelect: () => void onCopyMarkdown() },
-          { id: "paste", icon: glyph(<ClipboardPaste size={16} />), label: t("chrome.paste"), shortcut: "Ctrl+V", disabled: !ready, onSelect: () => void onPaste() },
-          { id: "paste-plain", icon: glyph(<Clipboard size={16} />), label: t("chrome.pastePlain"), disabled: !ready, onSelect: () => void onPaste() },
+          { id: "paste", icon: glyph(<ClipboardPaste size={16} />), label: t("chrome.paste"), shortcut: "Ctrl+V", disabled: !ready, onSelect: () => void onPaste("rich") },
+          { id: "paste-plain", icon: glyph(<Clipboard size={16} />), label: t("chrome.pastePlain"), disabled: !ready, onSelect: () => void onPaste("plain") },
           { id: "paste-md", icon: glyph(<FileCode size={16} />), label: t("chrome.pasteMarkdown"), disabled: !ready, onSelect: () => void onPasteMarkdown() },
           { id: "sep-select", separator: true },
           { id: "select", icon: glyph(<TextSelect size={16} />), label: t("chrome.selectAll"), shortcut: "Ctrl+A", disabled: !editor, onSelect: () => editor?.chain().focus().selectAll().run() },
@@ -281,8 +278,16 @@ export function DocumentMenus({
           { id: "idea", icon: glyph(<Sparkles size={16} />), label: t("compartments.idea"), disabled: !editable, onSelect: () => onInsert("idea") },
           { id: "fiche", icon: glyph(<FileText size={16} />), label: t("compartments.fiche"), disabled: !editable, onSelect: () => onInsert("fiche") },
           { id: "sep-blocks", separator: true },
-          { id: "h2", icon: glyph(<Heading size={16} />), label: t("compartments.heading"), disabled: !ready, onSelect: () => editor?.chain().focus().setHeading({ level: 2 }).run() },
-          { id: "p", icon: glyph(<Pilcrow size={16} />), label: t("chrome.paragraph"), disabled: !ready, onSelect: () => editor?.chain().focus().setParagraph().run() },
+          ...textStyles.map((style) => ({
+            id: style.id,
+            icon: glyph(style.level ? <Heading size={16} /> : <Pilcrow size={16} />),
+            label: t(style.labelKey),
+            disabled: !ready,
+            onSelect: () => {
+              if (!style.level) editor?.chain().focus().setParagraph().run();
+              else editor?.chain().focus().setHeading({ level: style.level }).run();
+            },
+          })),
           { id: "list", icon: glyph(<List size={16} />), label: t("compartments.bulletList"), disabled: !ready, onSelect: () => editor?.chain().focus().toggleBulletList().run() },
           { id: "ordered", icon: glyph(<ListOrdered size={16} />), label: t("compartments.orderedList"), disabled: !ready, onSelect: () => editor?.chain().focus().toggleOrderedList().run() },
           { id: "tasks", icon: glyph(<ListChecks size={16} />), label: t("chrome.taskList"), disabled: !ready, onSelect: () => editor?.chain().focus().toggleTaskList().run() },
@@ -304,11 +309,36 @@ export function DocumentMenus({
         align="start"
         label={t("chrome.format")}
         items={[
-          { id: "p", icon: glyph(<Pilcrow size={16} />), label: t("chrome.paragraph"), disabled: !ready, onSelect: () => editor?.chain().focus().setParagraph().run() },
-          { id: "h2", icon: glyph(<Heading size={16} />), label: t("compartments.heading"), disabled: !ready, onSelect: () => editor?.chain().focus().setHeading({ level: 2 }).run() },
-          { id: "h3", icon: glyph(<Heading size={16} />), label: t("compartments.subheading"), disabled: !ready, onSelect: () => editor?.chain().focus().setHeading({ level: 3 }).run() },
+          ...textStyles.map((style) => ({
+            id: `format-${style.id}`,
+            icon: glyph(style.level ? <Heading size={16} /> : <Pilcrow size={16} />),
+            label: t(style.labelKey),
+            labelStyle: { fontFamily: "var(--font-reading)", fontSize: style.size, fontWeight: style.weight },
+            checked: Boolean(marks) && style.level === activeLevel,
+            disabled: !ready,
+            onSelect: () => {
+              if (!style.level) editor?.chain().focus().setParagraph().run();
+              else editor?.chain().focus().setHeading({ level: style.level }).run();
+            },
+          })),
           { id: "sep-font", separator: true },
-          unavailable("font", t("chrome.font"), glyph(<Type size={16} />)),
+          {
+            id: "font",
+            icon: glyph(<Type size={16} />),
+            label: t("chrome.font"),
+            disabled: !ready,
+            children: fonts.map((font) => ({
+              id: `font-${font.id}`,
+              label: font.label,
+              labelStyle: { fontFamily: font.value },
+              checked: (marks?.fontFamily ? marks.fontFamily === font.value : font.id === defaultFontId),
+              onSelect: () => {
+                if (!editor) return;
+                rememberFont(font.id);
+                applyFontFamily(editor, font.value);
+              },
+            })),
+          },
           {
             id: "size",
             icon: glyph(<Type size={16} />),
@@ -366,15 +396,10 @@ export function DocumentMenus({
           {
             id: "line",
             icon: glyph(<Type size={16} />),
-            label: t("chrome.lineHeight"),
+            label: t("chrome.lineSpacing"),
             disabled: !ready,
-            children: lineHeights.map((value) => ({
-              id: `line-${value}`,
-              label: t("chrome.lineHeightValue", { value: value.replace(".", ",") }),
-              onSelect: () => editor && applyLineHeight(editor, value),
-            })),
+            children: lineSpacingItems(t, editor, marks),
           },
-          unavailable("spacing", t("chrome.spacing"), glyph(<Pilcrow size={16} />)),
           { id: "sep-indent", separator: true },
           { id: "sink", icon: glyph(<IndentIncrease size={16} />), label: t("chrome.indent"), disabled: !ready || !marks?.canSink, onSelect: () => editor?.chain().focus().sinkListItem(listKind).run() },
           { id: "lift", icon: glyph(<IndentDecrease size={16} />), label: t("chrome.outdent"), disabled: !ready || !marks?.canLift, onSelect: () => editor?.chain().focus().liftListItem(listKind).run() },

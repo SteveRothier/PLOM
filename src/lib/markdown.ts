@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { allowedAlignment, allowedFontSize, allowedHighlight, allowedImageWidth, allowedLineHeight, allowedTextColor } from "../editor/palette";
+import { allowedAlignment, allowedFontFamily, allowedFontSize, allowedHighlight, allowedImageWidth, allowedLineHeight, allowedParagraphSpace, allowedTextColor } from "../editor/palette";
 import type { FicheField } from "../types/compartments";
 import type { Compartment } from "../types/compartments";
 import { childrenOf } from "./compartments";
@@ -24,7 +24,8 @@ function renderText(node: JSONContent) {
   const style = node.marks?.find((mark) => mark.type === "textStyle")?.attrs;
   const color = allowedTextColor(style?.color);
   const size = allowedFontSize(style?.fontSize);
-  const styles = [color ? `color:${color}` : "", size ? `font-size:${size}` : ""].filter(Boolean);
+  const family = allowedFontFamily(style?.fontFamily);
+  const styles = [color ? `color:${color}` : "", size ? `font-size:${size}` : "", family ? `font-family:${family}` : ""].filter(Boolean);
   if (styles.length > 0) out = `<span style="${styles.join(";")}">${out}</span>`;
   if (types.has("superscript")) out = `<sup>${out}</sup>`;
   if (types.has("subscript")) out = `<sub>${out}</sub>`;
@@ -139,7 +140,14 @@ function renderBlock(node: JSONContent): string {
 function blockStyle(node: JSONContent) {
   const align = allowedAlignment(node.attrs?.textAlign);
   const line = allowedLineHeight(node.attrs?.lineHeight);
-  const styles = [align && align !== "left" ? `text-align:${align}` : "", line ? `line-height:${line}` : ""].filter(Boolean);
+  const before = allowedParagraphSpace(node.attrs?.spaceBefore);
+  const after = allowedParagraphSpace(node.attrs?.spaceAfter);
+  const styles = [
+    align && align !== "left" ? `text-align:${align}` : "",
+    line ? `line-height:${line}` : "",
+    before ? `margin-top:${before}` : "",
+    after ? `margin-bottom:${after}` : "",
+  ].filter(Boolean);
   return styles.join(";");
 }
 
@@ -238,10 +246,10 @@ export function markdownToContent(source: string): JSONContent[] {
       index += 1;
       continue;
     }
-    const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+    const heading = /^(#{1,5})\s+(.*)$/.exec(line);
     if (heading) {
-      const marks = heading[1] ?? "##";
-      const level = marks.length === 1 ? 2 : Math.min(3, marks.length);
+      const marks = heading[1] ?? "#";
+      const level = Math.min(5, marks.length);
       blocks.push({ type: "heading", attrs: { level }, content: inlineMarkdown(heading[2] ?? "") });
       index += 1;
       continue;
@@ -279,7 +287,7 @@ function listItem(text: string): JSONContent {
 }
 
 function isMarkdownBlock(line: string) {
-  return /^(#{1,3})\s+/.test(line) || /^[-*]\s+/.test(line) || /^\d+[.)]\s+/.test(line);
+  return /^(#{1,5})\s+/.test(line) || /^[-*]\s+/.test(line) || /^\d+[.)]\s+/.test(line);
 }
 
 function inlineMarkdown(text: string): JSONContent[] {
