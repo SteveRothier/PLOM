@@ -37,7 +37,9 @@ import { templateNodesFromPage } from "../../lib/templates";
 import type { SelectedBlock } from "../../components/layout/SidePanel";
 import { inviteDocumentMember } from "../../services/collab";
 import { createDocument, duplicateDocument, getDocument, softDeleteDocument } from "../../services/documents";
+import { uploadDocumentFile } from "../../services/files";
 import { createTemplate, listTemplates } from "../../services/templates";
+import { applyStructure, useStructureUi } from "../assistant/structure";
 import { useUiStore } from "../../stores/uiStore";
 import type { TemplateRecord } from "../../types/templates";
 import type { CompartmentType, FicheField } from "../../types/compartments";
@@ -47,6 +49,7 @@ import { useFind } from "./useFind";
 
 export function DocumentPage() {
   const { t } = useTranslation();
+  const structure = useStructureUi();
   const { documentId = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -222,6 +225,17 @@ export function DocumentPage() {
     }
   }
 
+  async function sendFile(file: File) {
+    if (!record) return;
+    setError("");
+    try {
+      const stored = await uploadDocumentFile(record.id, file);
+      useEditorSession.getState().editor?.chain().focus().insertContent({ type: "file", attrs: { path: stored.path, name: stored.name } }).run();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("chrome.filePrompt"));
+    }
+  }
+
   async function saveCompartmentTemplate(id: string) {
     const source = findBlock(page, id);
     setError("");
@@ -374,6 +388,7 @@ export function DocumentPage() {
             onReplace={() => find.openFind("replace")}
             onInsert={insertAt}
             onTemplate={insertTemplateAt}
+            onFile={() => document.getElementById("document-file")?.click()}
             onWordCount={() => setWordsOpen(true)}
             onShortcuts={() => setShortcutsOpen(true)}
             onNavigate={showPlan}
@@ -457,7 +472,7 @@ export function DocumentPage() {
             onAdd={insertAt}
           />
         }
-        side={<SidePanel block={selected ?? null} />}
+        side={<SidePanel block={selected ?? null} documentId={record.id} role={record.role} />}
       >
         {error ? (
           <div className="mb-6">
@@ -478,6 +493,40 @@ export function DocumentPage() {
           onSaveTemplate={(id) => void saveCompartmentTemplate(id)}
         />
       </DocumentShell>
+      <input
+        id="document-file"
+        type="file"
+        className="hidden"
+        aria-label={t("chrome.filePrompt")}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void sendFile(file);
+        }}
+      />
+      <Dialog
+        open={structure.sections !== null}
+        title={t("chrome.structureTitle")}
+        description={t("chrome.structureBody")}
+        confirmLabel={t("chrome.structureAccept")}
+        confirmVariant="primary"
+        cancelLabel={t("documents.cancel")}
+        onClose={() => structure.close()}
+        onConfirm={() => {
+          const editor = useEditorSession.getState().editor;
+          if (editor && structure.sections) applyStructure(editor, structure.sections, structure.range);
+          structure.close();
+        }}
+      >
+        <ul className="max-h-64 space-y-3 overflow-y-auto text-sm">
+          {structure.sections?.map((section, index) => (
+            <li key={`${section.title}-${index}`}>
+              <p className="font-medium text-ink">{section.title}</p>
+              <p className="text-muted">{section.body}</p>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
       <Dialog
         open={inviting}
         title={t("collab.inviteTitle")}

@@ -10,6 +10,12 @@ export const highlightColors = [
   { id: "danger", value: "#f8ebe8" },
 ] as const;
 
+export const fontSizes = ["14px", "16px", "18px", "21px", "28px"] as const;
+
+export const lineHeights = ["1.4", "1.7", "2"] as const;
+
+export const imageWidths = ["25%", "50%", "75%", "100%"] as const;
+
 export const textAlignments = ["left", "center", "right", "justify"] as const;
 
 export type TextAlignment = (typeof textAlignments)[number];
@@ -24,6 +30,18 @@ export function allowedHighlight(value: unknown) {
 
 export function allowedAlignment(value: unknown): TextAlignment | null {
   return matchValue(value, textAlignments);
+}
+
+export function allowedFontSize(value: unknown) {
+  return matchValue(value, fontSizes);
+}
+
+export function allowedLineHeight(value: unknown) {
+  return matchValue(value, lineHeights);
+}
+
+export function allowedImageWidth(value: unknown) {
+  return matchValue(value, imageWidths);
 }
 
 function matchValue<T extends string>(value: unknown, allowed: readonly T[]): T | null {

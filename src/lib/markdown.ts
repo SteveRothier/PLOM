@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { allowedAlignment, allowedHighlight, allowedTextColor } from "../editor/palette";
+import { allowedAlignment, allowedFontSize, allowedHighlight, allowedImageWidth, allowedLineHeight, allowedTextColor } from "../editor/palette";
 import type { FicheField } from "../types/compartments";
 import type { Compartment } from "../types/compartments";
 import { childrenOf } from "./compartments";
@@ -21,8 +21,13 @@ function renderText(node: JSONContent) {
   if (types.has("italic")) out = `*${out}*`;
   if (types.has("strike")) out = `~~${out}~~`;
   if (types.has("underline")) out = `<u>${out}</u>`;
-  const color = allowedTextColor(node.marks?.find((mark) => mark.type === "textStyle")?.attrs?.color);
-  if (color) out = `<span style="color:${color}">${out}</span>`;
+  const style = node.marks?.find((mark) => mark.type === "textStyle")?.attrs;
+  const color = allowedTextColor(style?.color);
+  const size = allowedFontSize(style?.fontSize);
+  const styles = [color ? `color:${color}` : "", size ? `font-size:${size}` : ""].filter(Boolean);
+  if (styles.length > 0) out = `<span style="${styles.join(";")}">${out}</span>`;
+  if (types.has("superscript")) out = `<sup>${out}</sup>`;
+  if (types.has("subscript")) out = `<sub>${out}</sub>`;
   const highlight = allowedHighlight(node.marks?.find((mark) => mark.type === "highlight")?.attrs?.color);
   if (highlight) out = `<mark style="background-color:${highlight}">${out}</mark>`;
   const href = linkHref(node);
@@ -68,15 +73,26 @@ function renderBlock(node: JSONContent): string {
   if (node.type === "heading") {
     const level = typeof node.attrs?.level === "number" ? node.attrs.level : 2;
     const text = renderInline(node.content);
-    const align = allowedAlignment(node.attrs?.textAlign);
-    if (align && align !== "left") return `<h${Math.min(6, level)} style="text-align:${align}">${text}</h${Math.min(6, level)}>`;
+    const style = blockStyle(node);
+    if (style) return `<h${Math.min(6, level)} style="${style}">${text}</h${Math.min(6, level)}>`;
     return `${"#".repeat(Math.min(6, level))} ${text}`;
   }
   if (node.type === "image") {
     const src = safeHttpUrl(typeof node.attrs?.src === "string" ? node.attrs.src : undefined);
     if (!src) return "";
     const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt.replace(/[[\]]/g, "") : "";
-    return `![${alt}](${src})`;
+    const width = allowedImageWidth(node.attrs?.width);
+    const align = allowedAlignment(node.attrs?.align);
+    const caption = typeof node.attrs?.caption === "string" ? node.attrs.caption : "";
+    if (!width && !align && !caption) return `![${alt}](${src})`;
+    const styles = [width ? `width:${width}` : "", align && align !== "left" ? `text-align:${align}` : ""].filter(Boolean);
+    const figure = styles.length > 0 ? ` style="${styles.join(";")}"` : "";
+    return `<figure${figure}>\n<img src="${src}" alt="${alt}">${caption ? `\n<figcaption>${caption}</figcaption>` : ""}\n</figure>`;
+  }
+  if (node.type === "file") {
+    const name = typeof node.attrs?.name === "string" ? node.attrs.name : "Fichier";
+    const path = typeof node.attrs?.path === "string" ? node.attrs.path : "";
+    return path ? `[${name}](plom-file:${path})` : name;
   }
   if (node.type === "blockquote") {
     return renderBlocks(node.content)
@@ -120,10 +136,17 @@ function renderBlock(node: JSONContent): string {
   return renderBlocks(node.content);
 }
 
-function alignBlock(tag: "p", text: string, node: JSONContent) {
+function blockStyle(node: JSONContent) {
   const align = allowedAlignment(node.attrs?.textAlign);
-  if (!align || align === "left" || !text) return text;
-  return `<${tag} style="text-align:${align}">${text}</${tag}>`;
+  const line = allowedLineHeight(node.attrs?.lineHeight);
+  const styles = [align && align !== "left" ? `text-align:${align}` : "", line ? `line-height:${line}` : ""].filter(Boolean);
+  return styles.join(";");
+}
+
+function alignBlock(tag: "p", text: string, node: JSONContent) {
+  const style = blockStyle(node);
+  if (!style || !text) return text;
+  return `<${tag} style="${style}">${text}</${tag}>`;
 }
 
 function renderListItem(node: JSONContent) {
@@ -199,4 +222,77 @@ export function documentMarkdown(title: string, items: Compartment[]) {
   }
   walk(null, 0);
   return parts.join("\n\n") + (parts.length > 0 ? "\n" : "");
+}
+
+export function fragmentMarkdown(nodes: JSONContent[] | undefined) {
+  return renderBlocks(nodes).trim();
+}
+
+export function markdownToContent(source: string): JSONContent[] {
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const blocks: JSONContent[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+    const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (heading) {
+      const marks = heading[1] ?? "##";
+      const level = marks.length === 1 ? 2 : Math.min(3, marks.length);
+      blocks.push({ type: "heading", attrs: { level }, content: inlineMarkdown(heading[2] ?? "") });
+      index += 1;
+      continue;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      const items: JSONContent[] = [];
+      while (index < lines.length && /^[-*]\s+/.test(lines[index] ?? "")) {
+        items.push(listItem((lines[index] ?? "").replace(/^[-*]\s+/, "")));
+        index += 1;
+      }
+      blocks.push({ type: "bulletList", content: items });
+      continue;
+    }
+    if (/^\d+[.)]\s+/.test(line)) {
+      const items: JSONContent[] = [];
+      while (index < lines.length && /^\d+[.)]\s+/.test(lines[index] ?? "")) {
+        items.push(listItem((lines[index] ?? "").replace(/^\d+[.)]\s+/, "")));
+        index += 1;
+      }
+      blocks.push({ type: "orderedList", content: items });
+      continue;
+    }
+    const paragraph: string[] = [];
+    while (index < lines.length && (lines[index] ?? "").trim() && !isMarkdownBlock(lines[index] ?? "")) {
+      paragraph.push((lines[index] ?? "").trim());
+      index += 1;
+    }
+    blocks.push({ type: "paragraph", content: inlineMarkdown(paragraph.join(" ")) });
+  }
+  return blocks.length > 0 ? blocks : [{ type: "paragraph" }];
+}
+
+function listItem(text: string): JSONContent {
+  return { type: "listItem", content: [{ type: "paragraph", content: inlineMarkdown(text) }] };
+}
+
+function isMarkdownBlock(line: string) {
+  return /^(#{1,3})\s+/.test(line) || /^[-*]\s+/.test(line) || /^\d+[.)]\s+/.test(line);
+}
+
+function inlineMarkdown(text: string): JSONContent[] {
+  const nodes: JSONContent[] = [];
+  const pattern = /\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index ?? 0;
+    if (start > last) nodes.push({ type: "text", text: text.slice(last, start) });
+    if (match[1]) nodes.push({ type: "text", text: match[1], marks: [{ type: "bold" }] });
+    else if (match[2]) nodes.push({ type: "text", text: match[2], marks: [{ type: "italic" }] });
+    last = start + match[0].length;
+  }
+  if (last < text.length) nodes.push({ type: "text", text: text.slice(last) });
+  return nodes.filter((node) => node.text !== "");
 }

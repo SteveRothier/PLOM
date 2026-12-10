@@ -22,6 +22,7 @@ type UiState = {
   setPlanDrawer: (planDrawer: boolean) => void;
   setSideOpen: (sideOpen: boolean) => void;
   openSide: (tab: SideTab) => void;
+  revealSide: (tab: SideTab) => void;
   setZoom: (zoom: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -60,6 +61,7 @@ export const useUiStore = create<UiState>()(
           sideTab: tab,
           sideOpen: !(state.sideOpen && state.sideTab === tab),
         })),
+      revealSide: (tab) => set({ sideTab: tab, sideOpen: true }),
       setZoom: (zoom) => set({ zoom }),
       zoomIn: () =>
         set((state) => {

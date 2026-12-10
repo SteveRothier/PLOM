@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiStore } from "../../stores/uiStore";
 
@@ -23,6 +24,17 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
   const reading = useUiStore((state) => state.reading);
   const zoom = useUiStore((state) => state.zoom);
 
+  useEffect(() => {
+    function keepSelection(event: MouseEvent) {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest("[data-editor-chrome]")) return;
+      if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+    }
+    document.addEventListener("mousedown", keepSelection);
+    return () => document.removeEventListener("mousedown", keepSelection);
+  }, []);
+
   const planPane = (
     <div id="document-plan" className="flex h-full flex-col px-4 py-6">
       <p className="text-xs font-medium tracking-[0.16em] text-muted uppercase">{t("nav.plan")}</p>
@@ -39,9 +51,9 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
         {reading ? null : hint}
         {reading ? null : find}
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {!reading && navOpen ? (
-          <aside className="no-print hidden h-full min-h-0 w-[15%] min-w-56 max-w-72 shrink-0 overflow-hidden border-r border-line md:block">
+          <aside className="no-print absolute inset-y-0 left-0 z-20 hidden h-full w-[15%] min-w-56 max-w-72 overflow-hidden border-r border-line bg-paper md:block">
             {planPane}
           </aside>
         ) : null}
@@ -56,8 +68,8 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
             </div>
           </div>
         </div>
-        {!reading && sideOpen && side ? (
-          <aside data-editor-chrome="" className="no-print hidden h-full min-h-0 w-[15%] min-w-56 max-w-80 shrink-0 overflow-hidden border-l border-line md:block">
+        {sideOpen && side ? (
+          <aside data-editor-chrome="" className="no-print absolute inset-y-0 right-0 z-20 hidden h-full w-[15%] min-w-56 max-w-80 overflow-hidden border-l border-line bg-paper md:block">
             {side}
           </aside>
         ) : null}
@@ -73,7 +85,7 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
           <aside className="relative h-full w-[min(18rem,85vw)] bg-paper shadow-xl">{planPane}</aside>
         </div>
       ) : null}
-      {!reading && sideOpen && side ? (
+      {sideOpen && side ? (
         <div className="no-print fixed inset-0 z-40 md:hidden">
           <button
             type="button"

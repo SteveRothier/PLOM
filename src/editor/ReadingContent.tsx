@@ -1,6 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { JSONContent } from "@tiptap/core";
-import { allowedAlignment, allowedHighlight, allowedTextColor } from "./palette";
+import { allowedAlignment, allowedFontSize, allowedHighlight, allowedImageWidth, allowedLineHeight, allowedTextColor } from "./palette";
+import { fileUrl } from "../services/files";
 import { safeHttpUrl } from "../lib/httpUrl";
 import { plainText } from "../lib/tiptapText";
 
@@ -15,7 +16,7 @@ export function ReadingContent({ content }: Props) {
 }
 
 function containsMedia(nodes: JSONContent[]): boolean {
-  return nodes.some((node) => node.type === "image" || node.type === "horizontalRule" || node.type === "table" || containsMedia(node.content ?? []));
+  return nodes.some((node) => node.type === "image" || node.type === "file" || node.type === "horizontalRule" || node.type === "table" || containsMedia(node.content ?? []));
 }
 
 function renderBlocks(nodes: JSONContent[]): ReactNode {
@@ -53,8 +54,18 @@ function Block({ node }: { node: JSONContent }) {
       const src = safeHttpUrl(typeof node.attrs?.src === "string" ? node.attrs.src : undefined);
       if (!src) return null;
       const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
-      return <img src={src} alt={alt} />;
+      const width = allowedImageWidth(node.attrs?.width) ?? undefined;
+      const align = allowedAlignment(node.attrs?.textAlign) ?? allowedAlignment(node.attrs?.align);
+      const caption = typeof node.attrs?.caption === "string" ? node.attrs.caption : "";
+      return (
+        <figure style={{ textAlign: align && align !== "justify" ? align : undefined }}>
+          <img src={src} alt={alt} style={{ width }} className="inline-block h-auto max-w-full" />
+          {caption ? <figcaption className="mt-1 text-center text-sm text-muted">{caption}</figcaption> : null}
+        </figure>
+      );
     }
+    case "file":
+      return <FileLink path={typeof node.attrs?.path === "string" ? node.attrs.path : ""} name={typeof node.attrs?.name === "string" ? node.attrs.name : ""} />;
     case "blockquote":
       return <blockquote>{renderBlocks(children)}</blockquote>;
     case "codeBlock":
@@ -97,10 +108,13 @@ function applyMarks(text: string, marks: NonNullable<JSONContent["marks"]>): Rea
     if (mark.type === "underline") return <u>{child}</u>;
     if (mark.type === "strike") return <s>{child}</s>;
     if (mark.type === "code") return <code>{child}</code>;
+    if (mark.type === "superscript") return <sup>{child}</sup>;
+    if (mark.type === "subscript") return <sub>{child}</sub>;
     if (mark.type === "textStyle") {
       const color = allowedTextColor(mark.attrs?.color);
-      if (!color) return child;
-      return <span style={{ color }}>{child}</span>;
+      const fontSize = allowedFontSize(mark.attrs?.fontSize);
+      if (!color && !fontSize) return child;
+      return <span style={{ color: color ?? undefined, fontSize: fontSize ?? undefined }}>{child}</span>;
     }
     if (mark.type === "highlight") {
       const color = allowedHighlight(mark.attrs?.color);
@@ -122,7 +136,32 @@ function applyMarks(text: string, marks: NonNullable<JSONContent["marks"]>): Rea
 
 function alignStyle(node: JSONContent): CSSProperties | undefined {
   const align = allowedAlignment(node.attrs?.textAlign);
-  return align ? { textAlign: align } : undefined;
+  const lineHeight = allowedLineHeight(node.attrs?.lineHeight);
+  if (!align && !lineHeight) return undefined;
+  return { textAlign: align ?? undefined, lineHeight: lineHeight ?? undefined };
+}
+
+function FileLink({ path, name }: { path: string; name: string }) {
+  const [href, setHref] = useState("");
+  useEffect(() => {
+    if (!path) return;
+    let cancelled = false;
+    void fileUrl(path)
+      .then((url) => {
+        if (!cancelled) setHref(url);
+      })
+      .catch(() => {
+        if (!cancelled) setHref("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+  return (
+    <a href={href || undefined} target="_blank" rel="noreferrer" className="text-accent">
+      {name || "Fichier"}
+    </a>
+  );
 }
 
 function safeHref(href: string | undefined): string | null {

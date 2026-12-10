@@ -1,12 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import {
+  Bold,
+  Code,
+  Italic,
+  Link,
+  List,
+  ListOrdered,
+  MessageSquare,
+  Quote,
+  Strikethrough,
+  Underline,
+} from "lucide-react";
 import type { JSONContent } from "@tiptap/core";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import type { Awareness } from "y-protocols/awareness";
 import type { Doc as YDoc } from "yjs";
 import { useTranslation } from "react-i18next";
-import { promptImage, promptLink } from "./commands";
+import { useCommentUi } from "../features/comments/draft";
+import { FloatingMenu, Menu, menuPanelClass, useNarrowMenu, type MenuItem } from "../components/ui/Menu";
+import { applyFontSize, applyHighlight, applyLineHeight, applyTextColor, promptImage, promptLink } from "./commands";
+import { contextAt } from "./contextMenu";
+import { openStructure } from "../features/assistant/structure";
+import { fontSizes, highlightColors, lineHeights, textColors } from "./palette";
 import { emptyBlock } from "../lib/page";
 import { editorExtensions } from "./extensions";
 import { bodyMatchRanges } from "./find";
@@ -49,6 +66,7 @@ type Props = {
   onChange: (content: JSONContent) => void;
   onCreateCompartment: (type: SlashCreate) => void;
   onInsertTemplate?: (templateId: string) => void;
+  onInsertFile?: () => void;
   focusEndToken?: number;
   collaboration?: RichTextCollab | null;
 };
@@ -84,6 +102,7 @@ export function RichText({
   onChange,
   onCreateCompartment,
   onInsertTemplate,
+  onInsertFile,
   focusEndToken = 0,
   collaboration = null,
 }: Props) {
@@ -92,6 +111,8 @@ export function RichText({
   const onChangeRef = useRef(onChange);
   const onCreateRef = useRef(onCreateCompartment);
   const onTemplateRef = useRef(onInsertTemplate);
+  const onFileRef = useRef(onInsertFile);
+  const narrow = useNarrowMenu();
   const editorRef = useRef<Editor | null>(null);
   const lastSerialized = useRef(JSON.stringify(initialContent));
   const slashRef = useRef<SlashHit | null>(null);
@@ -102,9 +123,11 @@ export function RichText({
   const [slashMode, setSlashMode] = useState<"commands" | "templates">("commands");
   const [activeIndex, setActiveIndex] = useState(0);
   const [bar, setBar] = useState<{ top: number; left: number } | null>(null);
+  const [context, setContext] = useState<{ top: number; left: number; items: MenuItem[] } | null>(null);
   onChangeRef.current = onChange;
   onCreateRef.current = onCreateCompartment;
   onTemplateRef.current = onInsertTemplate;
+  onFileRef.current = onInsertFile;
   modeRef.current = slashMode;
 
   const commands: Command[] = [
@@ -209,10 +232,20 @@ export function RichText({
       },
     },
     {
+      id: "file",
+      label: t("chrome.file"),
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).run();
+        onFileRef.current?.();
+      },
+    },
+    {
       id: "ai",
       label: t("chrome.aiStructure"),
-      disabled: true,
-      run: () => undefined,
+      run: (editor, range) => {
+        editor.chain().focus().deleteRange(range).run();
+        openStructure(editor);
+      },
     },
     ...(templates.length > 0
       ? [
@@ -268,6 +301,15 @@ export function RichText({
       attributes: {
         class: "tiptap",
         "aria-label": label || placeholder,
+      },
+      handleClick: (_view, _pos, event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return false;
+        const id = target.closest("[data-comment-id]")?.getAttribute("data-comment-id");
+        if (!id) return false;
+        useCommentUi.getState().focus(id);
+        useUiStore.getState().revealSide("comments");
+        return false;
       },
       handleKeyDown: (_view, event) => {
         const current = slashRef.current;
@@ -367,7 +409,7 @@ export function RichText({
       }
 
       const { from, to } = editor.state.selection;
-      if (!editable || from === to || range) {
+      if (from === to || range) {
         setBar(null);
         return;
       }
@@ -381,7 +423,11 @@ export function RichText({
         setBar(null);
         return;
       }
-      setBar({ top: Math.max(8, rect.top - 44), left: rect.left });
+      const barWidth = narrow ? 280 : 520;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - barWidth - 8));
+      const above = rect.top - 46;
+      const top = above < 8 ? Math.min(rect.bottom + 8, window.innerHeight - 46) : above;
+      setBar({ top, left });
     };
     editor.on("selectionUpdate", update);
     editor.on("transaction", update);
@@ -389,7 +435,7 @@ export function RichText({
       editor.off("selectionUpdate", update);
       editor.off("transaction", update);
     };
-  }, [editor, editable]);
+  }, [editor, editable, narrow]);
 
   const marks = useEditorState({
     editor,
@@ -406,6 +452,7 @@ export function RichText({
         quote: snapshot.editor.isActive("blockquote"),
         code: snapshot.editor.isActive("codeBlock"),
         link: snapshot.editor.isActive("link"),
+        strike: snapshot.editor.isActive("strike"),
       };
     },
   });
@@ -423,32 +470,54 @@ export function RichText({
     promptLink(editor, t("compartments.linkPrompt"));
   }
 
+  function beginComment() {
+    if (!editor) return;
+    const { from, to } = editor.state.selection;
+    if (from === to) return;
+    const quote = editor.state.doc.textBetween(from, to, " ").trim();
+    if (!quote) return;
+    useCommentUi.getState().start({ quote, from, to });
+    useUiStore.getState().revealSide("comments");
+  }
+
+  useEffect(() => {
+    if (!editor) return;
+    const onMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      const next = contextAt(editor, { left: event.clientX, top: event.clientY }, t, beginComment);
+      setContext(next ? { top: next.anchor.top, left: next.anchor.left, items: next.items } : null);
+    };
+    editor.view.dom.addEventListener("contextmenu", onMenu);
+    return () => editor.view.dom.removeEventListener("contextmenu", onMenu);
+  }, [editor, t]);
+
   return (
     <div className="relative flex min-h-full flex-1 flex-col">
       <EditorContent editor={editor} className="flex min-h-full flex-1 flex-col" />
       {bar && editor && marks ? (
-        <div
-          className="fixed z-30 flex max-w-[90vw] flex-wrap gap-1 rounded-xl border border-line bg-paper-raised p-1 shadow-lg"
-          style={{ top: bar.top, left: bar.left }}
-          role="toolbar"
-          aria-label={t("compartments.format")}
-        >
-          <FormatButton label={t("compartments.bold")} pressed={marks.bold} onClick={() => editor.chain().focus().toggleBold().run()} />
-          <FormatButton label={t("compartments.italic")} pressed={marks.italic} onClick={() => editor.chain().focus().toggleItalic().run()} />
-          <FormatButton label={t("compartments.underline")} pressed={marks.underline} onClick={() => editor.chain().focus().toggleUnderline().run()} />
-          <FormatButton label={t("compartments.heading")} pressed={marks.heading} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} />
-          <FormatButton label={t("compartments.subheading")} pressed={marks.subheading} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} />
-          <FormatButton label={t("compartments.bulletList")} pressed={marks.bullet} onClick={() => editor.chain().focus().toggleBulletList().run()} />
-          <FormatButton label={t("compartments.orderedList")} pressed={marks.ordered} onClick={() => editor.chain().focus().toggleOrderedList().run()} />
-          <FormatButton label={t("compartments.quote")} pressed={marks.quote} onClick={() => editor.chain().focus().toggleBlockquote().run()} />
-          <FormatButton label={t("compartments.code")} pressed={marks.code} onClick={() => editor.chain().focus().toggleCodeBlock().run()} />
-          <FormatButton label={t("compartments.link")} pressed={marks.link} onClick={toggleLink} />
-        </div>
+        <SelectionBar
+          editor={editor}
+          marks={marks}
+          editable={editable}
+          narrow={narrow}
+          top={bar.top}
+          left={bar.left}
+          onLink={toggleLink}
+          onComment={beginComment}
+        />
+      ) : null}
+      {context ? (
+        <FloatingMenu
+          label={t("chrome.context")}
+          items={context.items}
+          anchor={{ top: context.top, left: context.left, width: 0, height: 0 }}
+          onClose={() => setContext(null)}
+        />
       ) : null}
       {slash && visible.length > 0 ? (
         <div
-          className="fixed z-30 w-72 rounded-xl border border-line bg-paper-raised p-1 shadow-lg"
-          style={{ top: slash.top, left: slash.left }}
+          className={`fixed w-64 ${menuPanelClass}`}
+          style={{ top: slash.top, left: Math.max(8, Math.min(slash.left, window.innerWidth - 272)) }}
           role="listbox"
           aria-label={t("compartments.slashLabel")}
         >
@@ -460,7 +529,7 @@ export function RichText({
               aria-selected={index === activeIndex}
               aria-disabled={command.disabled || undefined}
               disabled={command.disabled}
-              className={`block w-full truncate rounded-lg px-3 py-2 text-left text-sm disabled:cursor-not-allowed ${
+              className={`block w-full truncate rounded-sm px-2 py-1.5 text-left text-sm disabled:cursor-not-allowed ${
                 command.disabled
                   ? "text-muted"
                   : index === activeIndex
@@ -478,10 +547,7 @@ export function RichText({
         </div>
       ) : null}
       {slash && visible.length === 0 ? (
-        <div
-          className="fixed z-30 w-72 rounded-xl border border-line bg-paper-raised px-3 py-2 text-sm text-muted shadow-lg"
-          style={{ top: slash.top, left: slash.left }}
-        >
+        <div className={`fixed w-64 px-2 py-1.5 text-sm text-muted ${menuPanelClass}`} style={{ top: slash.top, left: slash.left }}>
           {t("compartments.noCommand")}
         </div>
       ) : null}
@@ -489,27 +555,186 @@ export function RichText({
   );
 }
 
+function SelectionBar({
+  editor,
+  marks,
+  editable,
+  narrow,
+  top,
+  left,
+  onLink,
+  onComment,
+}: {
+  editor: Editor;
+  marks: {
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    strike: boolean;
+    heading: boolean;
+    subheading: boolean;
+    bullet: boolean;
+    ordered: boolean;
+    quote: boolean;
+    code: boolean;
+    link: boolean;
+  };
+  editable: boolean;
+  narrow: boolean;
+  top: number;
+  left: number;
+  onLink: () => void;
+  onComment: () => void;
+}) {
+  const { t } = useTranslation();
+  const plus: MenuItem[] = [
+    ...(narrow
+      ? [
+          { id: "h2", label: t("compartments.heading"), disabled: !editable, onSelect: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+          { id: "h3", label: t("compartments.subheading"), disabled: !editable, onSelect: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+          { id: "bullet", label: t("compartments.bulletList"), disabled: !editable, onSelect: () => editor.chain().focus().toggleBulletList().run() },
+          { id: "ordered", label: t("compartments.orderedList"), disabled: !editable, onSelect: () => editor.chain().focus().toggleOrderedList().run() },
+          { id: "link", label: t("compartments.link"), disabled: !editable, onSelect: onLink },
+          { id: "quote", label: t("compartments.quote"), disabled: !editable, onSelect: () => editor.chain().focus().toggleBlockquote().run() },
+          { id: "code", label: t("compartments.code"), disabled: !editable, onSelect: () => editor.chain().focus().toggleCodeBlock().run() },
+          { id: "sep-narrow", separator: true },
+        ]
+      : []),
+    {
+      id: "color",
+      label: t("chrome.textColor"),
+      disabled: !editable,
+      children: textColors.map((color) => ({
+        id: `color-${color.id}`,
+        label: t(`chrome.color.${color.id}`),
+        onSelect: () => applyTextColor(editor, color.value),
+      })),
+    },
+    {
+      id: "highlight",
+      label: t("chrome.highlight"),
+      disabled: !editable,
+      children: highlightColors.map((color) => ({
+        id: `highlight-${color.id}`,
+        label: t(`chrome.highlightColor.${color.id}`),
+        onSelect: () => applyHighlight(editor, color.value),
+      })),
+    },
+    {
+      id: "size",
+      label: t("chrome.fontSize"),
+      disabled: !editable,
+      children: fontSizes.map((size) => ({
+        id: `size-${size}`,
+        label: size.replace("px", ""),
+        onSelect: () => applyFontSize(editor, size),
+      })),
+    },
+    {
+      id: "line",
+      label: t("chrome.lineHeight"),
+      disabled: !editable,
+      children: lineHeights.map((value) => ({
+        id: `line-${value}`,
+        label: value.replace(".", ","),
+        onSelect: () => applyLineHeight(editor, value),
+      })),
+    },
+    { id: "sup", label: t("chrome.superscript"), disabled: !editable, onSelect: () => editor.chain().focus().toggleMark("superscript").run() },
+    { id: "sub", label: t("chrome.subscript"), disabled: !editable, onSelect: () => editor.chain().focus().toggleMark("subscript").run() },
+  ];
+
+  return (
+    <div
+      className="fixed z-30 flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-md border border-line bg-paper-raised p-1 shadow-[0_8px_24px_rgba(28,25,21,0.08)]"
+      style={{ top, left }}
+      role="toolbar"
+      aria-label={t("compartments.format")}
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      {editable ? (
+        <>
+          <FormatButton label={t("compartments.bold")} pressed={marks.bold} onClick={() => editor.chain().focus().toggleBold().run()}>
+            <Bold size={15} aria-hidden />
+          </FormatButton>
+          <FormatButton label={t("compartments.italic")} pressed={marks.italic} onClick={() => editor.chain().focus().toggleItalic().run()}>
+            <Italic size={15} aria-hidden />
+          </FormatButton>
+          <FormatButton label={t("compartments.underline")} pressed={marks.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}>
+            <Underline size={15} aria-hidden />
+          </FormatButton>
+          <FormatButton label={t("chrome.strike")} pressed={marks.strike} onClick={() => editor.chain().focus().toggleStrike().run()}>
+            <Strikethrough size={15} aria-hidden />
+          </FormatButton>
+          {narrow ? null : (
+            <>
+              <BarGap />
+              <FormatButton label={t("compartments.heading")} pressed={marks.heading} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
+                <span className="px-0.5 text-xs font-medium">H2</span>
+              </FormatButton>
+              <FormatButton label={t("compartments.subheading")} pressed={marks.subheading} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
+                <span className="px-0.5 text-xs font-medium">H3</span>
+              </FormatButton>
+              <FormatButton label={t("compartments.bulletList")} pressed={marks.bullet} onClick={() => editor.chain().focus().toggleBulletList().run()}>
+                <List size={15} aria-hidden />
+              </FormatButton>
+              <FormatButton label={t("compartments.orderedList")} pressed={marks.ordered} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+                <ListOrdered size={15} aria-hidden />
+              </FormatButton>
+              <BarGap />
+              <FormatButton label={t("compartments.link")} pressed={marks.link} onClick={onLink}>
+                <Link size={15} aria-hidden />
+                <span className="pr-1 text-xs">{t("compartments.link")}</span>
+              </FormatButton>
+              <FormatButton label={t("compartments.quote")} pressed={marks.quote} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
+                <Quote size={15} aria-hidden />
+                <span className="pr-1 text-xs">{t("compartments.quote")}</span>
+              </FormatButton>
+              <FormatButton label={t("compartments.code")} pressed={marks.code} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
+                <Code size={15} aria-hidden />
+                <span className="pr-1 text-xs">{t("compartments.code")}</span>
+              </FormatButton>
+            </>
+          )}
+          <BarGap />
+        </>
+      ) : null}
+      <FormatButton label={t("chrome.comment")} pressed={false} onClick={onComment}>
+        <MessageSquare size={15} aria-hidden />
+      </FormatButton>
+      {editable ? <Menu trigger="text" align="end" label={t("chrome.more")} items={plus} /> : null}
+    </div>
+  );
+}
+
+function BarGap() {
+  return <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />;
+}
+
 function FormatButton({
   label,
   pressed,
   onClick,
+  children,
 }: {
   label: string;
   pressed: boolean;
   onClick: () => void;
+  children: ReactNode;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
+      title={label}
       aria-pressed={pressed}
-      className={`rounded-lg px-2 py-1 text-xs ${pressed ? "bg-accent-soft text-accent" : "text-ink hover:bg-ink/5"}`}
+      className={`inline-flex items-center gap-1 rounded-sm p-1.5 ${pressed ? "bg-accent-soft text-accent" : "text-ink hover:bg-ink/5"}`}
       onMouseDown={(event) => {
         event.preventDefault();
         onClick();
       }}
     >
-      {label}
+      {children}
     </button>
   );
 }

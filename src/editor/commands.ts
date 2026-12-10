@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { safeHttpUrl } from "../lib/httpUrl";
 import type { TextAlignment } from "./palette";
+import { allowedFontSize, allowedLineHeight, fontSizes, lineHeights } from "./palette";
 import { useEditorSession } from "./session";
 
 export function promptLink(editor: Editor, message: string) {
@@ -43,6 +44,34 @@ export function applyHighlight(editor: Editor, color: string | null) {
   editor.chain().focus().setHighlight({ color }).run();
 }
 
+export function applyFontSize(editor: Editor, size: (typeof fontSizes)[number] | null) {
+  const current = allowedFontSize(editor.getAttributes("textStyle").fontSize);
+  if (!size || current === size) {
+    editor.chain().focus().unsetFontSize().run();
+    return;
+  }
+  editor.chain().focus().setFontSize(size).run();
+}
+
+export function applyLineHeight(editor: Editor, value: (typeof lineHeights)[number] | null) {
+  const current =
+    allowedLineHeight(editor.getAttributes("paragraph").lineHeight) ??
+    allowedLineHeight(editor.getAttributes("heading").lineHeight);
+  const next = !value || current === value ? null : value;
+  editor
+    .chain()
+    .focus()
+    .command(({ tr, state }) => {
+      const { from, to } = state.selection;
+      state.doc.nodesBetween(from, to, (node, pos) => {
+        if (node.type.name !== "paragraph" && node.type.name !== "heading") return;
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, lineHeight: next });
+      });
+      return true;
+    })
+    .run();
+}
+
 export function applyAlign(editor: Editor, align: TextAlignment) {
   if (editor.isActive({ textAlign: align })) {
     editor.chain().focus().unsetTextAlign().run();
@@ -74,6 +103,12 @@ export function useActiveEditor() {
         align: (["left", "center", "right", "justify"] as const).find((align) => current.isActive({ textAlign: align })) ?? null,
         color: typeof current.getAttributes("textStyle").color === "string" ? current.getAttributes("textStyle").color : null,
         highlight: typeof current.getAttributes("highlight").color === "string" ? current.getAttributes("highlight").color : null,
+        fontSize: allowedFontSize(current.getAttributes("textStyle").fontSize),
+        lineHeight:
+          allowedLineHeight(current.getAttributes("paragraph").lineHeight) ??
+          allowedLineHeight(current.getAttributes("heading").lineHeight),
+        superscript: current.isActive("superscript"),
+        subscript: current.isActive("subscript"),
         listKind: current.isActive("taskItem") ? "taskItem" : "listItem",
         canUndo: current.can().undo(),
         canRedo: current.can().redo(),

@@ -1,7 +1,11 @@
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AssistantPanel } from "../../features/assistant/AssistantPanel";
+import { CommentsPanel } from "../../features/comments/CommentsPanel";
+import { HistoryPanel } from "../../features/documents/HistoryPanel";
 import { useUiStore, type SideTab } from "../../stores/uiStore";
 import type { FicheField, CompartmentType } from "../../types/compartments";
+import type { MemberRole } from "../../types/documents";
 
 export type SelectedBlock = {
   id: string;
@@ -12,7 +16,7 @@ export type SelectedBlock = {
 
 const tabs: SideTab[] = ["assistant", "comments", "history", "properties"];
 
-export function SidePanel({ block }: { block: SelectedBlock | null }) {
+export function SidePanel({ block, documentId, role }: { block: SelectedBlock | null; documentId: string; role: MemberRole }) {
   const { t } = useTranslation();
   const tab = useUiStore((state) => state.sideTab);
   const openSide = useUiStore((state) => state.openSide);
@@ -47,8 +51,12 @@ export function SidePanel({ block }: { block: SelectedBlock | null }) {
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" role="tabpanel">
         {tab === "properties" ? (
           <Properties block={block} />
+        ) : tab === "comments" ? (
+          <CommentsPanel documentId={documentId} role={role} />
+        ) : tab === "history" ? (
+          <HistoryPanel documentId={documentId} role={role} />
         ) : (
-          <p className="text-sm leading-relaxed text-muted">{t(`chrome.empty.${tab}`)}</p>
+          <AssistantPanel role={role} />
         )}
       </div>
     </div>

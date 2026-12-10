@@ -20,13 +20,15 @@ import {
   RemoveFormatting,
   Search,
   Strikethrough,
+  Subscript,
+  Superscript,
   Table,
   Underline,
   Undo2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { applyAlign, applyHighlight, applyTextColor, promptImage, promptLink, useActiveEditor } from "../../editor/commands";
-import { highlightColors, textColors } from "../../editor/palette";
+import { applyAlign, applyFontSize, applyHighlight, applyLineHeight, applyTextColor, promptImage, promptLink, useActiveEditor } from "../../editor/commands";
+import { fontSizes, highlightColors, lineHeights, textColors } from "../../editor/palette";
 import { zoomSteps, useUiStore } from "../../stores/uiStore";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { ToolButton } from "./DocumentMenus";
@@ -140,6 +142,44 @@ export function FormatBar({ editable, templates, onFind, onPrint, onInsert, onTe
       </ToolButton>
       <ToolButton label={t("chrome.strike")} pressed={marks?.strike} disabled={!ready} onClick={() => editor?.chain().focus().toggleStrike().run()}>
         <Strikethrough size={16} aria-hidden />
+      </ToolButton>
+      <Menu
+        trigger="text"
+        align="start"
+        label={marks?.fontSize ? marks.fontSize.replace("px", "") : t("chrome.fontSize")}
+        disabled={!ready}
+        items={fontSizes.map((size) => ({
+          id: `size-${size}`,
+          label: size.replace("px", ""),
+          onSelect: () => editor && applyFontSize(editor, size),
+        }))}
+      />
+      <Menu
+        trigger="text"
+        align="start"
+        label={marks?.lineHeight ? marks.lineHeight.replace(".", ",") : t("chrome.lineHeight")}
+        disabled={!ready}
+        items={lineHeights.map((value) => ({
+          id: `line-${value}`,
+          label: value.replace(".", ","),
+          onSelect: () => editor && applyLineHeight(editor, value),
+        }))}
+      />
+      <ToolButton
+        label={t("chrome.superscript")}
+        pressed={marks?.superscript}
+        disabled={!ready}
+        onClick={() => editor?.chain().focus().toggleMark("superscript").run()}
+      >
+        <Superscript size={16} aria-hidden />
+      </ToolButton>
+      <ToolButton
+        label={t("chrome.subscript")}
+        pressed={marks?.subscript}
+        disabled={!ready}
+        onClick={() => editor?.chain().focus().toggleMark("subscript").run()}
+      >
+        <Subscript size={16} aria-hidden />
       </ToolButton>
       <ToolButton label={t("chrome.clear")} disabled={!ready} onClick={() => editor?.chain().focus().unsetAllMarks().clearNodes().run()}>
         <RemoveFormatting size={16} aria-hidden />

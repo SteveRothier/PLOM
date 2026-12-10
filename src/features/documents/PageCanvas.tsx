@@ -17,6 +17,7 @@ import {
 } from "../../lib/page";
 import { listCompartments } from "../../services/compartments";
 import { getDocumentBody, saveDocumentBody } from "../../services/documents";
+import { recordDocumentVersion } from "../../services/versions";
 import type { SaveStatus } from "../../types/documents";
 import type { TemplateNode } from "../../types/templates";
 import type { CompartmentType } from "../../types/compartments";
@@ -63,7 +64,10 @@ export function PageCanvas({ documentId, editable, writing, templates, onPage, o
         let page = body;
         if (isBlankPage(page) && items.length > 0) {
           page = pageFromCompartments(items);
-          if (editableRef.current) await saveDocumentBody(documentId, page);
+          if (editableRef.current) {
+            await saveDocumentBody(documentId, page);
+            await recordDocumentVersion(documentId, page);
+          }
         }
         if (cancelled) return;
         pageRef.current = page;
@@ -91,8 +95,12 @@ export function PageCanvas({ documentId, editable, writing, templates, onPage, o
         return;
       }
       onStatusRef.current("saving");
-      void saveDocumentBody(documentId, pageRef.current)
-        .then(() => onStatusRef.current("saved"))
+      const body = pageRef.current;
+      void saveDocumentBody(documentId, body)
+        .then(() => {
+          onStatusRef.current("saved");
+          return recordDocumentVersion(documentId, body);
+        })
         .catch(() => onStatusRef.current("error"));
     }, 600);
   }
@@ -169,15 +177,16 @@ export function PageCanvas({ documentId, editable, writing, templates, onPage, o
           onChange={remember}
           onCreateCompartment={(type) => insertAt(type)}
           onInsertTemplate={insertTemplate}
+          onInsertFile={() => document.getElementById("document-file")?.click()}
         />
       ) : initial ? (
         <ReadingContent content={initial} />
       ) : null}
       <Dialog
         open={pendingDelete !== null}
-        title={t("compartments.deleteParentTitle")}
-        description={t("compartments.deleteParentBody")}
-        confirmLabel={t("compartments.deleteWithChildren")}
+        title={pendingDelete?.nested ? t("compartments.deleteParentTitle") : t("compartments.deleteTitle")}
+        description={pendingDelete?.nested ? t("compartments.deleteParentBody") : t("compartments.deleteBody")}
+        confirmLabel={pendingDelete?.nested ? t("compartments.deleteWithChildren") : t("compartments.delete")}
         alternateLabel={pendingDelete?.nested ? t("compartments.promoteChildren") : undefined}
         cancelLabel={t("documents.cancel")}
         onClose={() => setPendingDelete(null)}

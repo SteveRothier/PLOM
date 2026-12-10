@@ -171,6 +171,12 @@
   flex: 1 1 auto;
 }
 
+.plom-comment {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-bottom: 2px solid var(--color-accent);
+  cursor: pointer;
+}
+
 .plom-block {
   margin: 1.4rem 0;
 }

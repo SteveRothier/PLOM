@@ -3,7 +3,7 @@ import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewP
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Menu } from "../components/ui/Menu";
-import { reassignIds, type PageBlockType } from "../lib/page";
+import { blockPlainText, isPageBlock, moveOutlineNode, reassignIds, type PageBlockType } from "../lib/page";
 import type { FicheField } from "../types/compartments";
 
 export type BlockActions = {
@@ -38,9 +38,10 @@ function useLiveEditable(editor: NodeViewProps["editor"]) {
   return live;
 }
 
-function BlockView({ node, updateAttributes, editor, getPos, deleteNode }: NodeViewProps) {
+function BlockView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
   const { t } = useTranslation();
   const titleRef = useRef<HTMLInputElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const live = useLiveEditable(editor);
   const type = node.type.name as PageBlockType;
   const id = typeof node.attrs.id === "string" ? node.attrs.id : "";
@@ -62,7 +63,7 @@ function BlockView({ node, updateAttributes, editor, getPos, deleteNode }: NodeV
   }
 
   return (
-    <NodeViewWrapper data-block-id={id} data-kind={type} className={`plom-block ${tone}`} data-collapsed={node.attrs.collapsed ? "true" : "false"}>
+    <NodeViewWrapper data-block-id={id} data-kind={type} className={`plom-block group ${tone}`} data-collapsed={node.attrs.collapsed ? "true" : "false"}>
       <div className="mb-2 flex items-start gap-2" contentEditable={false}>
         <div className="min-w-0 flex-1">
           <p className="text-[0.65rem] font-medium tracking-[0.14em] text-muted uppercase">{t(`compartments.${type}`)}</p>
@@ -80,7 +81,10 @@ function BlockView({ node, updateAttributes, editor, getPos, deleteNode }: NodeV
         {live ? (
           <Menu
             label={t("compartments.actions")}
+            className={menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}
+            onOpenChange={setMenuOpen}
             items={[
+              { id: "edit", label: t("chrome.modify"), onSelect: () => runAt((pos) => editor.chain().focus(pos + 1).run()) },
               { id: "rename", label: t("compartments.rename"), onSelect: () => titleRef.current?.focus() },
               {
                 id: "duplicate",
@@ -94,21 +98,45 @@ function BlockView({ node, updateAttributes, editor, getPos, deleteNode }: NodeV
                   }),
               },
               {
-                id: "up",
-                label: t("compartments.moveUp"),
-                onSelect: () => runAt((pos) => moveNode(editor, pos, -1)),
+                id: "copy",
+                label: t("chrome.copy"),
+                onSelect: () => runAt((pos) => {
+                  const current = editor.state.doc.nodeAt(pos);
+                  if (!current) return;
+                  void navigator.clipboard.writeText(blockPlainText(current.toJSON() as JSONContent));
+                }),
               },
               {
-                id: "down",
-                label: t("compartments.moveDown"),
-                onSelect: () => runAt((pos) => moveNode(editor, pos, 1)),
+                id: "move",
+                label: t("chrome.moveTo"),
+                children: (() => {
+                  const targets = moveTargets(editor.getJSON(), id);
+                  if (targets.length === 0) return [{ id: "none", label: t("chrome.noDestination"), disabled: true, onSelect: () => undefined }];
+                  return targets.map((target) => ({
+                    id: `move-${target.id}`,
+                    label: target.title || t("documents.untitled"),
+                    onSelect: () =>
+                      runAt(() => {
+                        const next = moveOutlineNode(editor.getJSON(), id, target.id, 999);
+                        editor.commands.command(({ tr, state }) => {
+                          const doc = state.schema.nodeFromJSON(next);
+                          tr.replaceWith(0, state.doc.content.size, doc.content);
+                          return true;
+                        });
+                      }),
+                  }));
+                })(),
               },
-              ...(type === "idea"
-                ? [{ id: "to-section", label: t("compartments.toSection"), onSelect: () => runAt((pos) => changeKind(editor, pos, "section")) }]
-                : []),
-              ...(type === "section"
-                ? [{ id: "to-fiche", label: t("compartments.toFiche"), onSelect: () => runAt((pos) => changeKind(editor, pos, "fiche")) }]
-                : []),
+              {
+                id: "transform",
+                label: t("chrome.transform"),
+                children: (["section", "idea", "fiche"] as const).map((next) => ({
+                  id: `to-${next}`,
+                  label: t(`compartments.${next}`),
+                  disabled: next === type,
+                  onSelect: () => runAt((pos) => changeKind(editor, pos, next)),
+                })),
+              },
               {
                 id: "fold",
                 label: node.attrs.collapsed ? t("compartments.unfold") : t("compartments.fold"),
@@ -117,14 +145,12 @@ function BlockView({ node, updateAttributes, editor, getPos, deleteNode }: NodeV
               ...(editor.storage.section.saveTemplate
                 ? [{ id: "template", label: t("templates.saveCompartment"), onSelect: () => editor.storage.section.saveTemplate?.(id) }]
                 : []),
+              { id: "sep-delete", separator: true },
               {
                 id: "delete",
                 label: t("compartments.delete"),
                 tone: "danger" as const,
-                onSelect: () => {
-                  if (nested) editor.storage.section.askDelete(id, true);
-                  else deleteNode();
-                },
+                onSelect: () => editor.storage.section.askDelete(id, nested),
               },
             ]}
           />
@@ -189,6 +215,22 @@ function BlockView({ node, updateAttributes, editor, getPos, deleteNode }: NodeV
   );
 }
 
+function moveTargets(body: JSONContent, selfId: string) {
+  const targets: { id: string; title: string }[] = [];
+  function walk(nodes: JSONContent[] | undefined, insideSelf: boolean) {
+    for (const node of nodes ?? []) {
+      const nodeId = typeof node.attrs?.id === "string" ? node.attrs.id : "";
+      const self = nodeId === selfId;
+      if (isPageBlock(node) && nodeId && !insideSelf && !self) {
+        targets.push({ id: nodeId, title: typeof node.attrs?.title === "string" ? node.attrs.title : "" });
+      }
+      walk(node.content, insideSelf || self);
+    }
+  }
+  walk(body.content, false);
+  return targets;
+}
+
 function swap(fields: FicheField[], from: number, to: number) {
   if (to < 0 || to >= fields.length) return fields;
   const next = [...fields];
@@ -198,27 +240,6 @@ function swap(fields: FicheField[], from: number, to: number) {
   next[from] = target;
   next[to] = moving;
   return next;
-}
-
-function moveNode(editor: NodeViewProps["editor"], pos: number, direction: -1 | 1) {
-  const current = editor.state.doc.nodeAt(pos);
-  if (!current) return;
-  const $pos = editor.state.doc.resolve(pos);
-  let tr = editor.state.tr;
-  if (direction < 0) {
-    const before = $pos.nodeBefore;
-    if (!before) return;
-    const from = pos - before.nodeSize;
-    tr = tr.delete(pos, pos + current.nodeSize);
-    tr = tr.insert(tr.mapping.map(from), current);
-  } else {
-    const after = $pos.nodeAfter;
-    if (!after) return;
-    const insertAt = pos + current.nodeSize + after.nodeSize;
-    tr = tr.delete(pos, pos + current.nodeSize);
-    tr = tr.insert(tr.mapping.map(insertAt), current);
-  }
-  editor.view.dispatch(tr);
 }
 
 function changeKind(editor: NodeViewProps["editor"], pos: number, type: PageBlockType) {

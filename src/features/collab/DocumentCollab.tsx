@@ -29,6 +29,7 @@ type CollabValue = {
   broadcastAwareness: (compartmentId: string, update: Uint8Array) => void;
   onAwareness: (compartmentId: string, handler: UpdateHandler) => () => void;
   onResync: (handler: () => void) => () => void;
+  commentsTick: number;
 };
 
 const CollabContext = createContext<CollabValue | null>(null);
@@ -46,6 +47,7 @@ type Props = {
 export function DocumentCollab({ documentId, onTree, children }: Props) {
   const [user, setUser] = useState<CollabUser | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
+  const [commentsTick, setCommentsTick] = useState(0);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const presenceRef = useRef({ userId: "", name: "", color: "", compartmentId: null as string | null });
   const updates = useRef(new Map<string, Set<UpdateHandler>>());
@@ -120,6 +122,11 @@ export function DocumentCollab({ documentId, onTree, children }: Props) {
     );
     channel.on(
       "postgres_changes",
+      { event: "*", schema: "public", table: "comments", filter: `document_id=eq.${documentId}` },
+      () => setCommentsTick((tick) => tick + 1),
+    );
+    channel.on(
+      "postgres_changes",
       { event: "*", schema: "public", table: "compartments", filter: `document_id=eq.${documentId}` },
       () => {
         window.clearTimeout(treeTimer);
@@ -189,8 +196,9 @@ export function DocumentCollab({ documentId, onTree, children }: Props) {
           resync.current.delete(handler);
         };
       },
+      commentsTick,
     }),
-    [documentId, peers, subscribe, user],
+    [commentsTick, documentId, peers, subscribe, user],
   );
 
   return <CollabContext.Provider value={value}>{children}</CollabContext.Provider>;

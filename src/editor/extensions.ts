@@ -2,16 +2,21 @@ import { Extension } from "@tiptap/core";
 import Color from "@tiptap/extension-color";
 import Heading from "@tiptap/extension-heading";
 import Highlight from "@tiptap/extension-highlight";
-import Image from "@tiptap/extension-image";
+import { FigureImage } from "./figureImage";
+import { fileBlock } from "./fileNode";
 import { Placeholder } from "@tiptap/extension-placeholder";
 import { TableKit } from "@tiptap/extension-table";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
+import FontSize from "@tiptap/extension-text-style/font-size";
 import { Plugin } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
+import { commentMark } from "./commentMark";
+import { LineHeight } from "./lineHeight";
 import { ficheBlock, ideaBlock, sectionBlock } from "./pageNodes";
+import { Subscript, Superscript } from "./scriptMarks";
 
 const HeadingWithId = Heading.extend({
   addAttributes() {
@@ -64,13 +69,19 @@ export function editorExtensions(placeholder: string, history = true) {
     sectionBlock,
     ideaBlock,
     ficheBlock,
+    commentMark,
     TextStyle,
+    FontSize,
+    LineHeight,
+    Superscript,
+    Subscript,
     Color,
     Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Image.configure({ allowBase64: false }),
+    FigureImage,
+    fileBlock,
     Placeholder.configure({
       placeholder,
       emptyEditorClass: "is-editor-empty",
