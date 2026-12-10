@@ -91,6 +91,9 @@ type Props = {
   onShortcuts: () => void;
   onNavigate: () => void;
   onNotice: (message: string) => void;
+  onFavorite: () => void;
+  favoriteDisabled?: boolean;
+  favoriteLabel: string;
 };
 
 function idle(): MenuItem["onSelect"] {
@@ -117,6 +120,9 @@ export function DocumentMenus({
   onShortcuts,
   onNavigate,
   onNotice,
+  onFavorite,
+  favoriteDisabled = false,
+  favoriteLabel,
 }: Props) {
   const { t } = useTranslation();
   const { editor, marks } = useActiveEditor();
@@ -219,7 +225,7 @@ export function DocumentMenus({
           { id: "duplicate", icon: glyph(<Copy size={16} />), label: t("documents.duplicate"), disabled: !canDuplicate, onSelect: onDuplicate },
           { id: "rename", icon: glyph(<Pencil size={16} />), label: t("compartments.rename"), disabled: !editable, onSelect: onRename },
           unavailable("move", t("chrome.move"), glyph(<FolderOpen size={16} />)),
-          unavailable("favorite", t("chrome.favorite"), glyph(<Star size={16} />)),
+          { id: "favorite", icon: glyph(<Star size={16} />), label: favoriteLabel, disabled: favoriteDisabled, onSelect: onFavorite },
           { id: "sep-export", separator: true },
           { id: "download", icon: glyph(<Download size={16} />), label: t("chrome.download"), onSelect: onDownload },
           { id: "pdf", icon: glyph(<Printer size={16} />), label: t("chrome.exportPdf"), onSelect: onPrint },

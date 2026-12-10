@@ -37,14 +37,30 @@ export function sectionsFromText(text: string): StructureSection[] {
 }
 
 export function sectionContent(sections: StructureSection[]): JSONContent[] {
-  return sections.map((section) => ({
-    type: "section",
-    attrs: { id: crypto.randomUUID(), title: section.title, collapsed: false, fields: [] },
-    content: (section.body.trim() ? section.body.split("\n") : [""]).map((line) => ({
-      type: "paragraph",
-      content: line.trim() ? [{ type: "text", text: line.trim() }] : [],
-    })),
-  }));
+  return sections.flatMap((section) => {
+    const lines = section.body
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const nodes: JSONContent[] = [headingNode(section.title, 2)];
+    const [first, ...rest] = lines;
+    if (first && first.length <= 60 && rest.length > 0) {
+      nodes.push(headingNode(first, 3));
+      rest.forEach((line) => nodes.push(paragraphNode(line)));
+    } else {
+      lines.forEach((line) => nodes.push(paragraphNode(line)));
+    }
+    if (nodes.length === 1) nodes.push({ type: "paragraph" });
+    return nodes;
+  });
+}
+
+function headingNode(text: string, level: number): JSONContent {
+  return { type: "heading", attrs: { id: crypto.randomUUID(), level }, content: [{ type: "text", text }] };
+}
+
+function paragraphNode(text: string): JSONContent {
+  return { type: "paragraph", content: [{ type: "text", text }] };
 }
 
 export function openStructure(editor: Editor) {

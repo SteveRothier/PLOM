@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Copy, Heading2, Lightbulb, NotebookPen, Pencil, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { childrenOf, dropDestination, hasChildren, type DropPlace } from "../../lib/compartments";
 import type { OutlineNode } from "../../lib/page";
@@ -10,6 +10,11 @@ type Props = {
   items: OutlineNode[];
   editable: boolean;
   selectedId?: string | null;
+  pickedId?: string | null;
+  followedId?: string | null;
+  query?: string;
+  foldRequest?: number;
+  moreItems?: (item: OutlineNode) => MenuItem[];
   onOpen: (id: string) => void;
   onPlace: (id: string, parentId: string | null, index: number) => void;
   onToggle: (id: string, collapsed: boolean) => void;
@@ -17,12 +22,19 @@ type Props = {
   onDuplicate?: (id: string) => void;
   onRemove?: (id: string) => void;
   onAdd?: (type: CompartmentType) => void;
+  quietEmpty?: boolean;
+  lead?: boolean;
 };
 
 export function Outline({
   items,
   editable,
   selectedId = null,
+  pickedId = null,
+  followedId = null,
+  query = "",
+  foldRequest = 0,
+  moreItems,
   onOpen,
   onPlace,
   onToggle,
@@ -30,14 +42,28 @@ export function Outline({
   onDuplicate,
   onRemove,
   onAdd,
+  quietEmpty = false,
+  lead = false,
 }: Props) {
   const { t } = useTranslation();
   const roots = childrenOf(items, null);
+  const visible = visibleIds(items, query);
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  const shown = visible ? roots.filter((item) => visible.has(item.id)) : roots;
 
   useEffect(() => {
-    if (!selectedId) return;
-    const row = document.querySelector(`#document-plan [data-outline-id="${CSS.escape(selectedId)}"]`);
+    if (foldRequest === 0) return;
+    if (foldRequest > 0) {
+      setFolded(new Set());
+      return;
+    }
+    setFolded(new Set(items.filter((item) => hasChildren(items, item.id)).map((item) => item.id)));
+  }, [foldRequest, items]);
+
+  useEffect(() => {
+    const target = followedId || pickedId || selectedId;
+    if (!target) return;
+    const row = document.querySelector(`#document-plan [data-outline-id="${CSS.escape(target)}"]`);
     if (!(row instanceof HTMLElement)) return;
     const pane = row.closest(".overflow-y-auto");
     if (!(pane instanceof HTMLElement)) return;
@@ -45,7 +71,7 @@ export function Outline({
     const paneBox = pane.getBoundingClientRect();
     if (rowBox.top >= paneBox.top && rowBox.bottom <= paneBox.bottom) return;
     row.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
+  }, [followedId, pickedId, selectedId]);
 
   function foldHeading(id: string) {
     setFolded((current) => {
@@ -57,16 +83,21 @@ export function Outline({
   }
 
   return (
-    <div className="flex flex-col gap-0.5">
-      {roots.length === 0 ? <p className="text-sm leading-relaxed text-muted">{t("nav.empty")}</p> : null}
-      {roots.map((item) => (
+    <div className="flex flex-col">
+      {roots.length === 0 && !quietEmpty ? <p className="text-sm leading-relaxed text-muted">{t("nav.emptyPage")}</p> : null}
+      {roots.length > 0 && shown.length === 0 && !quietEmpty ? <p className="px-1 py-2 text-[12px] text-muted">{t("nav.noMatch")}</p> : null}
+      {shown.map((item, index) => (
         <OutlineBranch
           key={item.id}
           item={item}
           items={items}
           depth={0}
+          lead={lead && index === 0}
           editable={editable}
-          selectedId={selectedId}
+          selectedId={pickedId || selectedId}
+          followedId={followedId}
+          visible={visible}
+          forceOpen={query.trim().length > 0}
           folded={folded}
           onOpen={onOpen}
           onPlace={onPlace}
@@ -75,6 +106,7 @@ export function Outline({
           onRename={onRename}
           onDuplicate={onDuplicate}
           onRemove={onRemove}
+          moreItems={moreItems}
         />
       ))}
       {editable && onAdd ? (
@@ -95,19 +127,16 @@ export function Outline({
   );
 }
 
-function TypeIcon({ type }: { type: OutlineNode["type"] }) {
-  if (type === "heading") return null;
-  const Icon = type === "idea" ? Lightbulb : type === "fiche" ? NotebookPen : type === "section" ? Heading2 : null;
-  if (!Icon) return null;
-  return <Icon size={14} className="shrink-0 text-muted" aria-hidden />;
-}
-
 function OutlineBranch({
   item,
   items,
   depth,
+  lead = false,
   editable,
   selectedId,
+  followedId,
+  visible,
+  forceOpen,
   folded,
   onOpen,
   onPlace,
@@ -116,12 +145,17 @@ function OutlineBranch({
   onRename,
   onDuplicate,
   onRemove,
+  moreItems,
 }: {
   item: OutlineNode;
   items: OutlineNode[];
   depth: number;
+  lead?: boolean;
   editable: boolean;
   selectedId: string | null;
+  followedId: string | null;
+  visible: Set<string> | null;
+  forceOpen: boolean;
   folded: Set<string>;
   onOpen: (id: string) => void;
   onPlace: (id: string, parentId: string | null, index: number) => void;
@@ -130,18 +164,27 @@ function OutlineBranch({
   onRename?: (id: string) => void;
   onDuplicate?: (id: string) => void;
   onRemove?: (id: string) => void;
+  moreItems?: (item: OutlineNode) => MenuItem[];
 }) {
   const { t } = useTranslation();
   const [place, setPlace] = useState<DropPlace | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const nested = childrenOf(items, item.id);
+  const nested = childrenOf(items, item.id).filter((child) => !visible || visible.has(child.id));
   const label = item.title.trim() || t(`compartments.${item.type}`);
   const selected = item.id === selectedId;
-  const collapsed = item.type === "heading" ? folded.has(item.id) : item.collapsed;
-  const actions: MenuItem[] = [];
-  if (onRename) actions.push({ id: "rename", icon: <Pencil size={16} />, label: t("compartments.rename"), onSelect: () => onRename(item.id) });
-  if (onDuplicate) actions.push({ id: "duplicate", icon: <Copy size={16} />, label: t("compartments.duplicate"), onSelect: () => onDuplicate(item.id) });
-  if (onRemove) actions.push({ id: "delete", icon: <Trash2 size={16} />, label: t("compartments.delete"), tone: "danger", onSelect: () => onRemove(item.id) });
+  const collapsed = lead ? false : forceOpen ? false : folded.has(item.id) || (item.type !== "heading" && item.collapsed);
+  const provided = moreItems?.(item) ?? [];
+  const seen = new Set(provided.map((entry) => entry.id));
+  const actions: MenuItem[] = [...provided];
+  if (onRename && !seen.has("rename")) actions.push({ id: "rename", icon: <Pencil size={16} />, label: t("compartments.rename"), onSelect: () => onRename(item.id) });
+  if (onDuplicate && !seen.has("duplicate")) actions.push({ id: "duplicate", icon: <Copy size={16} />, label: t("compartments.duplicate"), onSelect: () => onDuplicate(item.id) });
+  if (onRemove && !seen.has("delete")) actions.push({ id: "delete", icon: <Trash2 size={16} />, label: t("compartments.delete"), tone: "danger", onSelect: () => onRemove(item.id) });
+  const menu = actions.map((entry) => revealAdded(entry, () => openBranch()));
+
+  function openBranch() {
+    if (folded.has(item.id)) onFoldHeading(item.id);
+    if (item.type !== "heading" && item.collapsed) onToggle(item.id, false);
+  }
 
   function onDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -151,7 +194,7 @@ function OutlineBranch({
     if (!dragId) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = rect.height === 0 ? 0.5 : (event.clientY - rect.top) / rect.height;
-    const nextPlace: DropPlace = ratio < 0.28 ? "before" : ratio > 0.72 || item.type === "heading" ? "after" : "inside";
+    const nextPlace: DropPlace = ratio < 0.28 ? "before" : ratio > 0.72 ? "after" : "inside";
     const destination = dropDestination(items, dragId, item.id, nextPlace);
     if (!destination) return;
     onPlace(dragId, destination.parentId, destination.index);
@@ -161,7 +204,7 @@ function OutlineBranch({
     <div>
       <div
         data-outline-id={item.id}
-        className={`group relative flex items-center gap-1 rounded-lg pr-1 ${selected ? "bg-accent-soft" : ""} ${place === "before" ? "border-t-2 border-accent" : ""} ${place === "after" ? "border-b-2 border-accent" : ""} ${place === "inside" ? "bg-accent-soft" : ""}`}
+        className={`group relative flex h-7 items-center rounded-sm pr-0.5 ${place === "before" ? "shadow-[inset_0_2px_0_0_var(--color-accent)]" : ""} ${place === "after" ? "shadow-[inset_0_-2px_0_0_var(--color-accent)]" : ""} ${place === "inside" ? "bg-ink/10" : selected ? "bg-ink/[0.06]" : "hover:bg-ink/[0.04]"}`}
         style={{ paddingLeft: `${depth * 12}px` }}
         onDragOver={(event) => {
           if (!editable) return;
@@ -173,23 +216,23 @@ function OutlineBranch({
         onDragLeave={() => setPlace(null)}
         onDrop={editable ? onDrop : undefined}
       >
-        {hasChildren(items, item.id) ? (
+        {selected ? <span className="absolute inset-y-1 left-0 w-0.5 rounded-full bg-accent/80" aria-hidden /> : null}
+        {hasChildren(items, item.id) && !lead ? (
           <button
             type="button"
-            className="rounded-full p-1 text-muted hover:bg-ink/5"
+            className="flex h-7 w-3.5 shrink-0 items-center justify-center text-muted hover:text-ink"
             aria-label={collapsed ? t("compartments.unfold") : t("compartments.fold")}
             aria-expanded={!collapsed}
-            onClick={() => (item.type === "heading" ? onFoldHeading(item.id) : onToggle(item.id, !item.collapsed))}
+            onClick={() => (item.type === "heading" || folded.has(item.id) ? onFoldHeading(item.id) : onToggle(item.id, !item.collapsed))}
           >
-            <ChevronRight size={14} className={`transition ${collapsed ? "" : "rotate-90"}`} aria-hidden />
+            {collapsed ? <ChevronRight size={12} strokeWidth={1.75} aria-hidden /> : <ChevronDown size={12} strokeWidth={1.75} aria-hidden />}
           </button>
         ) : null}
-        <TypeIcon type={item.type} />
         <button
           type="button"
           draggable={editable}
           title={label}
-          className={`min-w-0 flex-1 truncate py-1 text-left text-sm ${selected ? "text-accent" : "text-ink"} ${actions.length > 0 ? "group-hover:pr-7 group-focus-within:pr-7" : ""} ${menuOpen ? "pr-7" : ""}`}
+          className={`flex h-full min-w-0 flex-1 items-center truncate text-left text-[13px] font-normal text-ink ${menu.length > 0 ? "group-hover:pr-6 group-focus-within:pr-6" : ""} ${menuOpen ? "pr-6" : ""}`}
           onDragStart={(event) => {
             event.dataTransfer.setData("text/plain", item.id);
             event.dataTransfer.effectAllowed = "move";
@@ -198,9 +241,9 @@ function OutlineBranch({
         >
           {label}
         </button>
-        {editable && actions.length > 0 ? (
+        {menu.length > 0 ? (
           <div className={`absolute top-0.5 right-0.5 ${menuOpen ? "flex" : "hidden group-focus-within:flex group-hover:flex"}`}>
-            <Menu align="end" label={t("compartments.actions")} items={actions} onOpenChange={setMenuOpen} />
+            <Menu align="end" label={t("compartments.actions")} items={menu} onOpenChange={setMenuOpen} />
           </div>
         ) : null}
       </div>
@@ -214,6 +257,9 @@ function OutlineBranch({
               depth={depth + 1}
               editable={editable}
               selectedId={selectedId}
+              followedId={followedId}
+              visible={visible}
+              forceOpen={forceOpen}
               folded={folded}
               onOpen={onOpen}
               onPlace={onPlace}
@@ -222,8 +268,38 @@ function OutlineBranch({
               onRename={onRename}
               onDuplicate={onDuplicate}
               onRemove={onRemove}
+              moreItems={moreItems}
             />
           ))}
     </div>
   );
+}
+
+function revealAdded(entry: MenuItem, ensure: () => void): MenuItem {
+  return {
+    ...entry,
+    onSelect: entry.onSelect
+      ? () => {
+          if (entry.id === "add" || entry.id.startsWith("add-")) ensure();
+          entry.onSelect?.();
+        }
+      : entry.onSelect,
+    children: entry.children?.map((child) => revealAdded(child, ensure)),
+  };
+}
+
+function visibleIds(items: OutlineNode[], query: string) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const keep = new Set<string>();
+  for (const item of items) {
+    if (!item.title.toLowerCase().includes(needle)) continue;
+    let current: OutlineNode | undefined = item;
+    while (current) {
+      keep.add(current.id);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
+  return keep;
 }

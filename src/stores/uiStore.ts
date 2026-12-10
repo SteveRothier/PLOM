@@ -4,6 +4,7 @@ import { persist } from "zustand/middleware";
 type ViewMode = "list" | "grid";
 
 export type SideTab = "assistant" | "comments" | "history" | "properties";
+export type PlanTab = "plan" | "elements" | "search" | "comments" | "favorites";
 
 export const zoomSteps = [0.5, 0.75, 0.9, 1, 1.25, 1.5, 2] as const;
 
@@ -17,6 +18,9 @@ type UiState = {
   recentFonts: string[];
   reading: boolean;
   spellcheck: boolean;
+  planWidth: number;
+  planTab: PlanTab;
+  favorites: Record<string, string[]>;
   setViewMode: (viewMode: ViewMode) => void;
   setNavOpen: (navOpen: boolean) => void;
   toggleNav: () => void;
@@ -32,6 +36,10 @@ type UiState = {
   toggleReading: () => void;
   toggleSpellcheck: () => void;
   togglePlan: () => void;
+  setPlanWidth: (planWidth: number) => void;
+  setPlanTab: (planTab: PlanTab) => void;
+  toggleFavorite: (documentId: string, id: string) => void;
+  moveFavorite: (documentId: string, id: string, index: number) => void;
 };
 
 function nearestZoomIndex(zoom: number) {
@@ -54,6 +62,9 @@ export const useUiStore = create<UiState>()(
       recentFonts: [],
       reading: false,
       spellcheck: true,
+      planWidth: 260,
+      planTab: "plan",
+      favorites: {},
       setViewMode: (viewMode) => set({ viewMode }),
       setNavOpen: (navOpen) => set({ navOpen }),
       toggleNav: () => set((state) => ({ navOpen: !state.navOpen })),
@@ -83,6 +94,21 @@ export const useUiStore = create<UiState>()(
       setReading: (reading) => set({ reading }),
       toggleReading: () => set((state) => ({ reading: !state.reading })),
       toggleSpellcheck: () => set((state) => ({ spellcheck: !state.spellcheck })),
+      setPlanWidth: (planWidth) => set({ planWidth: Math.min(360, Math.max(220, Math.round(planWidth))) }),
+      setPlanTab: (planTab) => set({ planTab }),
+      toggleFavorite: (documentId, id) =>
+        set((state) => {
+          const current = state.favorites[documentId] ?? [];
+          const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+          return { favorites: { ...state.favorites, [documentId]: next } };
+        }),
+      moveFavorite: (documentId, id, index) =>
+        set((state) => {
+          const current = (state.favorites[documentId] ?? []).filter((item) => item !== id);
+          const at = Math.max(0, Math.min(index, current.length));
+          current.splice(at, 0, id);
+          return { favorites: { ...state.favorites, [documentId]: current } };
+        }),
       togglePlan: () => {
         const wide = window.matchMedia("(min-width: 768px)").matches;
         if (wide) set((state) => ({ navOpen: !state.navOpen }));
@@ -99,6 +125,9 @@ export const useUiStore = create<UiState>()(
         zoom: state.zoom,
         recentFonts: state.recentFonts,
         spellcheck: state.spellcheck,
+        planWidth: state.planWidth,
+        planTab: state.planTab,
+        favorites: state.favorites,
       }),
     },
   ),

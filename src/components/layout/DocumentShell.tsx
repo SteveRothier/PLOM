@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiStore } from "../../stores/uiStore";
@@ -10,13 +10,16 @@ type Props = {
   find?: ReactNode;
   hint?: ReactNode;
   plan: ReactNode;
+  planTitle?: boolean;
   side?: ReactNode;
   children: ReactNode;
 };
 
-export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, children }: Props) {
+export function DocumentShell({ bar, menus, toolbar, find, hint, plan, planTitle = true, side, children }: Props) {
   const { t } = useTranslation();
   const navOpen = useUiStore((state) => state.navOpen);
+  const planWidth = useUiStore((state) => state.planWidth);
+  const setPlanWidth = useUiStore((state) => state.setPlanWidth);
   const planDrawer = useUiStore((state) => state.planDrawer);
   const setPlanDrawer = useUiStore((state) => state.setPlanDrawer);
   const sideOpen = useUiStore((state) => state.sideOpen);
@@ -35,10 +38,25 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
     return () => document.removeEventListener("mousedown", keepSelection);
   }, []);
 
+  function onResize(event: PointerEvent<HTMLDivElement>) {
+    const move = (next: globalThis.PointerEvent) => setPlanWidth(next.clientX);
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* Le glisser suit la fenêtre même si la capture est refusée. */
+    }
+  }
+
   const planPane = (
-    <div id="document-plan" className="flex h-full flex-col px-4 py-6">
-      <p className="text-xs font-medium tracking-[0.16em] text-muted uppercase">{t("nav.plan")}</p>
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto">{plan}</div>
+    <div id="document-plan" className={`flex h-full flex-col ${planTitle ? "px-4 py-6" : "py-2 pl-3"}`}>
+      {planTitle ? <p className="text-xs font-medium tracking-[0.16em] text-muted uppercase">{t("nav.plan")}</p> : null}
+      <div className={planTitle ? "mt-4 min-h-0 flex-1 overflow-y-auto" : "min-h-0 flex-1"}>{plan}</div>
     </div>
   );
 
@@ -53,8 +71,19 @@ export function DocumentShell({ bar, menus, toolbar, find, hint, plan, side, chi
       </div>
       <div className="relative flex min-h-0 flex-1">
         {!reading && navOpen ? (
-          <aside className="no-print absolute inset-y-0 left-0 z-20 hidden h-full w-[15%] min-w-56 max-w-72 overflow-hidden border-r border-line bg-paper md:block">
+          <aside
+            data-editor-chrome=""
+            style={{ width: planWidth }}
+            className="no-print absolute inset-y-0 left-0 z-20 hidden h-full overflow-hidden border-r border-line bg-paper md:block"
+          >
             {planPane}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("nav.resize")}
+              className="absolute inset-y-0 -right-1 w-2 cursor-col-resize"
+              onPointerDown={onResize}
+            />
           </aside>
         ) : null}
         <div className="document-scroll min-h-0 min-w-0 flex-1 overflow-y-auto">

@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+const emptyIds: string[] = [];
 import { useLocation, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -7,6 +9,7 @@ import { DocumentBar } from "../../components/layout/DocumentBar";
 import { DocumentMenus } from "../../components/layout/DocumentMenus";
 import { DocumentShell } from "../../components/layout/DocumentShell";
 import { FindBar } from "../../components/layout/FindBar";
+import { SideNav } from "./SideNav";
 import { FormatBar } from "../../components/layout/FormatBar";
 import { SidePanel } from "../../components/layout/SidePanel";
 import { Button } from "../../components/ui/Button";
@@ -17,19 +20,22 @@ import { useEditorState } from "@tiptap/react";
 import { DocumentCollab } from "../collab/DocumentCollab";
 import { Presence } from "../collab/Presence";
 import { PageCanvas } from "./PageCanvas";
-import { Outline } from "../compartments/Outline";
 import { useEditorSession } from "../../editor/session";
 import { childrenOf } from "../../lib/compartments";
 import { canDeleteDocument, canDuplicateDocument, canEditMetadata, canInvite } from "../../lib/documents";
 import { pageMarkdown } from "../../lib/markdown";
+import { scrollDocumentTo } from "../../lib/scrollDocument";
 import { combineStatus } from "../../lib/saveStatus";
 import {
   duplicateOutlinePiece,
   emptyBlock,
+  insertOutlineChild,
   emptyPage,
   hasNestedBlocks,
+  moveOutlineNode,
   moveOutlinePiece,
   outlineFromPage,
+  outlineSignature,
   pageCounts,
   pageFromCompartments,
   reassignIds,
@@ -111,6 +117,8 @@ export function DocumentPage() {
   const autosave = useAutosave(record, editable);
   const editor = useEditorSession((state) => state.editor);
   const [followedId, setFollowedId] = useState<string | null>(null);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const hashSeen = useRef(false);
   const selected = useEditorState({
     editor,
     selector: (snapshot): SelectedBlock | null => {
@@ -177,7 +185,9 @@ export function DocumentPage() {
 
   const find = useFind({ editable: writing });
   const counts = pageCounts(page);
-  const outline = outlineFromPage(page);
+  const signature = outlineSignature(page);
+  const outline = useMemo(() => outlineFromPage(page), [signature]);
+  const savedIds = useUiStore((state) => (record ? state.favorites[record.id] : undefined) ?? emptyIds);
 
   async function onCreate() {
     setError("");
@@ -198,6 +208,37 @@ export function DocumentPage() {
     const current = useEditorSession.getState().editor;
     if (!template || !current) return;
     current.chain().focus().insertContent(pageFromCompartments(template.body).content ?? []).run();
+  }
+
+  useEffect(() => {
+    if (hashSeen.current) return;
+    const hash = window.location.hash;
+    if (!hash.startsWith("#b=")) return;
+    const id = decodeURIComponent(hash.slice(3));
+    const node = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
+    if (!(node instanceof HTMLElement)) return;
+    hashSeen.current = true;
+    setPickedId(id);
+    scrollDocumentTo(node);
+  }, [signature]);
+
+  function focusCreated(id: string, heading: boolean) {
+    const current = useEditorSession.getState().editor;
+    requestAnimationFrame(() => {
+      const target = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
+      if (target instanceof HTMLElement) scrollDocumentTo(target);
+      if (!current) return;
+      if (!heading) {
+        const input = target?.querySelector("input");
+        if (input instanceof HTMLElement) input.focus();
+        return;
+      }
+      current.state.doc.descendants((node, pos) => {
+        if (node.attrs.id !== id || node.type.name !== "heading") return;
+        current.chain().focus().setTextSelection(pos + 1).run();
+        return false;
+      });
+    });
   }
 
   function replacePage(body: JSONContent) {
@@ -418,6 +459,13 @@ export function DocumentPage() {
             onShortcuts={() => setShortcutsOpen(true)}
             onNavigate={showPlan}
             onNotice={setNotice}
+            favoriteLabel={(followedId || selected?.id) && savedIds.includes((followedId || selected?.id) ?? "") ? t("nav.unfavorite") : t("chrome.favorite")}
+            favoriteDisabled={!(followedId || selected?.id)}
+            onFavorite={() => {
+              const id = followedId || selected?.id;
+              if (!id) return;
+              useUiStore.getState().toggleFavorite(record.id, id);
+            }}
           />
         }
         toolbar={
@@ -449,14 +497,57 @@ export function DocumentPage() {
             />
           ) : null
         }
+        planTitle={false}
         plan={
-          <Outline
-            items={outline}
+          <SideNav
+            documentId={record.id}
             editable={writing}
-            selectedId={followedId ?? selected?.id ?? null}
+            page={page}
+            items={outline}
+            followedId={followedId}
+            pickedId={pickedId}
+            onPick={setPickedId}
             onOpen={(id) => {
               useUiStore.getState().setPlanDrawer(false);
-              document.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              const target = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
+              if (target instanceof HTMLElement) scrollDocumentTo(target);
+            }}
+            onLevel={(id, level) => {
+              useEditorSession.getState().editor?.commands.command(({ tr, state }) => {
+                let found = false;
+                state.doc.descendants((node, pos) => {
+                  if (found || node.type.name !== "heading" || node.attrs.id !== id) return;
+                  tr.setNodeMarkup(pos, undefined, { ...node.attrs, level });
+                  found = true;
+                  return false;
+                });
+                return found;
+              });
+            }}
+            onTransform={(id, type) => {
+              useEditorSession.getState().editor?.commands.command(({ tr, state }) => {
+                let found = false;
+                state.doc.descendants((node, pos) => {
+                  if (found || node.attrs.id !== id) return;
+                  const next = state.schema.nodes[type];
+                  if (!next) return false;
+                  const fields = type === "fiche" ? (Array.isArray(node.attrs.fields) ? node.attrs.fields : []) : [];
+                  tr.setNodeMarkup(pos, next, { ...node.attrs, fields });
+                  found = true;
+                  return false;
+                });
+                return found;
+              });
+            }}
+            onMove={(id, parentId) => {
+              const current = useEditorSession.getState().editor;
+              if (current) replacePage(moveOutlineNode(current.getJSON(), id, parentId, 999));
+            }}
+            onSaveTemplate={(id) => void saveCompartmentTemplate(id)}
+            onCopyLink={(id) => {
+              const url = new URL(window.location.href);
+              url.hash = `b=${id}`;
+              void navigator.clipboard.writeText(url.toString()).catch(() => setNotice(t("chrome.clipboardError")));
             }}
             onPlace={(id, parentId, index) => {
               const current = useEditorSession.getState().editor;
@@ -491,7 +582,8 @@ export function DocumentPage() {
               });
             }}
             onRename={(id) => {
-              document.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+              const target = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`);
+              if (target instanceof HTMLElement) scrollDocumentTo(target);
               const current = useEditorSession.getState().editor;
               let heading = false;
               current?.state.doc.descendants((node, pos) => {
@@ -524,6 +616,32 @@ export function DocumentPage() {
             }}
             onRemove={(id) => setOutlineTarget(id)}
             onAdd={insertAt}
+            onAddChild={(id, kind) => {
+              const current = useEditorSession.getState().editor;
+              if (!current) return;
+              if (kind === "heading") {
+                let level = 2;
+                let found = false;
+                current.state.doc.descendants((node) => {
+                  if (found || node.attrs.id !== id || node.type.name !== "heading") return;
+                  level = typeof node.attrs.level === "number" ? node.attrs.level : 2;
+                  found = true;
+                  return false;
+                });
+                if (!found || level >= 5) return;
+                const created = crypto.randomUUID();
+                replacePage(insertOutlineChild(current.getJSON(), id, { type: "heading", attrs: { id: created, level: level + 1 } }));
+                setPickedId(created);
+                focusCreated(created, true);
+                return;
+              }
+              const child = emptyBlock(kind, t("compartments.defaultName"));
+              const created = typeof child.attrs?.id === "string" ? child.attrs.id : "";
+              if (!created) return;
+              replacePage(insertOutlineChild(current.getJSON(), id, child));
+              setPickedId(created);
+              focusCreated(created, false);
+            }}
           />
         }
         side={<SidePanel block={selected ?? null} documentId={record.id} role={record.role} />}
